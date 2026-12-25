@@ -1,0 +1,12 @@
+# Runtime state (SQLite databases, content-addressed artifacts, eval outputs)
+state/
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Local ML models (large binary weights; verify SHA-256 against THIRD-PARTY-NOTICES.md)
+*.onnx
+
+# Local build output
+target/

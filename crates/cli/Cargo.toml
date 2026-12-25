@@ -1,0 +1,42 @@
+[package]
+name = "frenchadmin-cli"
+description = "Command-line interface for the Frenchadmin Rust corpus runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "frenchadmin"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+frenchadmin-config = { path = "../config" }
+frenchadmin-corpus-dila = { path = "../corpus-dila" }
+frenchadmin-crossref = { path = "../crossref" }
+frenchadmin-decider = { path = "../decider" }
+frenchadmin-domain = { path = "../domain" }
+frenchadmin-embed-onnx = { path = "../embed-onnx" }
+frenchadmin-parity = { path = "../parity" }
+frenchadmin-parser = { path = "../parser" }
+frenchadmin-pipeline = { path = "../pipeline" }
+frenchadmin-retrieval = { path = "../retrieval" }
+frenchadmin-server = { path = "../server" }
+frenchadmin-store-postgres = { path = "../store-postgres" }
+frenchadmin-store-sqlite = { path = "../store-sqlite" }
+frenchadmin-subset = { path = "../subset" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true

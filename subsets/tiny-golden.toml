@@ -1,0 +1,50 @@
+schema = "frenchadmin.subset/v1"
+name = "tiny-golden-2026-12-25"
+as_of = "2026-12-25"
+tier = "tiny"
+
+[source_snapshot]
+legi = "fixtures/legi"
+jade = "fixtures/jade"
+bofip = "fixtures/bofip"
+
+[[seed_entities]]
+corpus = "legi"
+source_id = "LEGIARTI000020194702"
+reason = "golden-fiducie-article"
+
+[[seed_entities]]
+corpus = "legi"
+source_id = "LEGIARTI000006304057"
+reason = "golden-societes-fait-article"
+
+[[seed_entities]]
+corpus = "jade"
+source_id = "CETATEXT000054993130"
+reason = "golden-ana-plus-body-decision"
+
+[[seed_entities]]
+corpus = "jade"
+source_id = "CETATEXT000054987858"
+reason = "golden-body-only-decision"
+
+[[seed_entities]]
+corpus = "bofip"
+source_id = "3891-PGP"
+reason = "golden-tfnb-doctrine"
+
+[[seed_entities]]
+corpus = "bofip"
+source_id = "117-PGP"
+reason = "golden-tfpb-doctrine"
+
+[closure]
+max_depth = 2
+relation_types = ["CITES", "REFERS_TO", "MODIFIES", "REPEALS", "COMMENTS", "APPLIES", "INTERPRETS", "REQUIRES"]
+include_all_versions = true
+include_range_members = true
+include_relative_resolution_anchor = true
+
+[distractors]
+count_per_positive = 0
+strategies = []

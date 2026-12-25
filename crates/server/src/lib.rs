@@ -1,0 +1,930 @@
+//! Local HTTP API for the M0 walking skeleton.
+//!
+//! The route namespace is `/api/v1`. The embedded page is a development source
+//! inspector, not the final React SPA; it exists to prove that a search result
+//! resolves to an exact half-open span in immutable normalized text with its
+//! source dates and provenance visible.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::StatusCode;
+use axum::http::header::AUTHORIZATION;
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::NaiveDate;
+use frenchadmin_domain::{Corpus, LegalDocument, LegalVersion, TemporalSelection};
+use frenchadmin_retrieval::{
+    Embedder, EmbeddingInput, RankedHit, ScoreBreakdown, normalize_query, rrf_fuse,
+};
+use frenchadmin_store_sqlite::{
+    CorpusStatus, SearchApplicability, SearchHitRecord, SqliteStore, StoreError,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub mod mcp;
+pub mod routes_v1;
+pub mod store;
+
+use crate::store::{AppStore, AppStoreError};
+
+const INDEX_HTML: &str = include_str!("static/index.html");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Reader,
+    Reviewer,
+    Admin,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RbacTokens {
+    pub reader: Option<Arc<str>>,
+    pub reviewer: Option<Arc<str>>,
+    pub admin: Option<Arc<str>>,
+}
+
+impl RbacTokens {
+    pub fn is_enabled(&self) -> bool {
+        self.reader.is_some() || self.reviewer.is_some() || self.admin.is_some()
+    }
+
+    pub fn from_env() -> Self {
+        let read = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(Arc::<str>::from)
+        };
+        Self {
+            reader: read("FRENCHADMIN_TOKEN_READER"),
+            reviewer: read("FRENCHADMIN_TOKEN_REVIEWER"),
+            admin: read("FRENCHADMIN_TOKEN_ADMIN"),
+        }
+    }
+
+    pub fn resolve_role(&self, presented: &[u8]) -> Option<Role> {
+        if let Some(tok) = self.admin.as_deref()
+            && constant_time_eq(presented, tok.as_bytes())
+        {
+            return Some(Role::Admin);
+        }
+        if let Some(tok) = self.reviewer.as_deref()
+            && constant_time_eq(presented, tok.as_bytes())
+        {
+            return Some(Role::Reviewer);
+        }
+        if let Some(tok) = self.reader.as_deref()
+            && constant_time_eq(presented, tok.as_bytes())
+        {
+            return Some(Role::Reader);
+        }
+        None
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: AppStore,
+    pub embedder: Option<Arc<dyn Embedder>>,
+    auth_token: Option<Arc<str>>,
+    rbac: RbacTokens,
+}
+
+impl AppState {
+    pub fn new(store: SqliteStore) -> Self {
+        Self::from_app_store(AppStore::Sqlite(store), None)
+    }
+
+    pub fn with_auth_token(store: SqliteStore, auth_token: Option<String>) -> Self {
+        Self::from_app_store(AppStore::Sqlite(store), auth_token)
+    }
+
+    pub fn from_app_store(store: AppStore, auth_token: Option<String>) -> Self {
+        Self {
+            store,
+            embedder: None,
+            auth_token: auth_token.map(Arc::from),
+            rbac: RbacTokens::default(),
+        }
+    }
+
+    pub fn with_embedder(mut self, embedder: Option<Arc<dyn Embedder>>) -> Self {
+        self.embedder = embedder;
+        self
+    }
+
+    pub fn with_rbac(mut self, rbac: RbacTokens) -> Self {
+        self.rbac = rbac;
+        self
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .route("/metrics", get(routes_v1::metrics))
+        .route(
+            "/api/synthesize",
+            post(routes_v1::legacy_synthesize_disabled),
+        )
+        .route(
+            "/api/v1/synthesize",
+            post(routes_v1::legacy_synthesize_disabled),
+        )
+        .route("/api/v1/corpora", get(corpora))
+        .route("/api/v1/search", post(search))
+        .route("/api/v1/search/debug", post(routes_v1::search_debug))
+        .route("/api/v1/chat", post(routes_v1::chat))
+        .route(
+            "/api/v1/graph/neighborhood",
+            get(routes_v1::graph_neighborhood),
+        )
+        .route("/api/v1/reviews", get(routes_v1::list_reviews))
+        .route("/api/v1/reviews/{item_id}", post(routes_v1::submit_review))
+        .route("/api/v1/decisions/{id}", get(routes_v1::get_decision))
+        .route("/api/v1/documents/{corpus}/{source_id}", get(document))
+        .route(
+            "/api/v1/documents/{corpus}/{source_id}/versions",
+            get(document_versions),
+        )
+        .layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .with_state(state)
+}
+
+fn required_role(method: &axum::http::Method, path: &str) -> Role {
+    if path == "/metrics" {
+        Role::Admin
+    } else if method == axum::http::Method::POST && path.starts_with("/api/v1/reviews/") {
+        Role::Reviewer
+    } else {
+        Role::Reader
+    }
+}
+
+async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let has_single = state.auth_token.is_some();
+    let has_rbac = state.rbac.is_enabled();
+    if !has_single && !has_rbac {
+        return next.run(request).await;
+    }
+    let Some(presented) = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::as_bytes)
+    else {
+        return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
+            .into_response();
+    };
+    let role = if let Some(expected) = state.auth_token.as_deref()
+        && constant_time_eq(presented, expected.as_bytes())
+    {
+        Some(Role::Admin)
+    } else {
+        state.rbac.resolve_role(presented)
+    };
+    let Some(granted) = role else {
+        return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
+            .into_response();
+    };
+    let needed = required_role(request.method(), request.uri().path());
+    if granted < needed {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            format!("role {:?} is insufficient; {:?} required", granted, needed),
+        )
+        .into_response();
+    }
+    next.run(request).await
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |difference, (a, b)| difference | (a ^ b))
+        == 0
+}
+
+pub async fn serve(
+    store: SqliteStore,
+    addr: SocketAddr,
+    auth_token: Option<String>,
+) -> std::io::Result<()> {
+    serve_with_embedder(store, addr, auth_token, None).await
+}
+
+pub async fn serve_with_embedder(
+    store: SqliteStore,
+    addr: SocketAddr,
+    auth_token: Option<String>,
+    embedder: Option<Arc<dyn Embedder>>,
+) -> std::io::Result<()> {
+    serve_app_store(AppStore::Sqlite(store), addr, auth_token, embedder).await
+}
+
+pub async fn serve_app_store(
+    store: AppStore,
+    addr: SocketAddr,
+    auth_token: Option<String>,
+    embedder: Option<Arc<dyn Embedder>>,
+) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let backend = store.backend_name();
+    tracing::info!(
+        %addr,
+        backend,
+        authenticated = auth_token.is_some(),
+        hybrid_embedder = embedder.is_some(),
+        "serving frenchadmin API"
+    );
+    axum::serve(
+        listener,
+        router(
+            AppState::from_app_store(store, auth_token)
+                .with_embedder(embedder)
+                .with_rbac(RbacTokens::from_env()),
+        ),
+    )
+    .await
+}
+
+async fn index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn healthz(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "frenchadmin",
+        "api": "v1",
+        "backend": state.store.backend_name(),
+    }))
+}
+
+async fn readyz(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let status = state.store.database_status().await?;
+    Ok(Json(json!({
+        "status": if status.integrity == "ok" { "ready" } else { "degraded" },
+        "backend": state.store.backend_name(),
+        "schema_version": status.schema_version,
+        "integrity": status.integrity,
+        "fingerprint": status.fingerprint,
+    })))
+}
+
+async fn corpora(State(state): State<AppState>) -> Result<Json<Vec<CorpusStatus>>, ApiError> {
+    Ok(Json(state.store.corpus_status().await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SearchRequest {
+    query: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    facts_date: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SearchResponse {
+    query: String,
+    facts_date: Option<String>,
+    temporal_policy: &'static str,
+    retrieval_mode: &'static str,
+    embedding_space_id: Option<String>,
+    hits: Vec<SearchHitDto>,
+}
+
+pub(crate) struct HybridSearchOutcome {
+    pub retrieval_mode: &'static str,
+    pub embedding_space_id: Option<String>,
+    pub hits: Vec<(SearchHitRecord, ScoreBreakdown)>,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) async fn run_hybrid_search(
+    state: &AppState,
+    raw_query: &str,
+    limit: usize,
+    facts_date: Option<NaiveDate>,
+) -> Result<HybridSearchOutcome, ApiError> {
+    let normalized = normalize_query(raw_query);
+    let candidate_limit = (limit * 4).clamp(20, 100);
+
+    let lex_hits = state
+        .store
+        .search(normalized.expanded.clone(), candidate_limit, facts_date)
+        .await?;
+    let active_space = state.store.active_embedding_space().await?;
+
+    let mut warnings = Vec::new();
+    let (mode, space_id, dense_ranked, sparse_ranked) = match (active_space, state.embedder.clone())
+    {
+        (Some(space), Some(embedder)) if embedder.space().space_id == space.space_id => {
+            let q_text = raw_query.to_owned();
+            let emb_res = tokio::task::spawn_blocking(move || {
+                embedder.embed(&[EmbeddingInput {
+                    chunk_id: frenchadmin_domain::ChunkId(Uuid::nil()),
+                    text: q_text,
+                }])
+            })
+            .await
+            .map_err(|e| ApiError::internal("TASK_JOIN_ERROR", e.to_string()))?;
+
+            match emb_res {
+                Ok(mut outs) if !outs.is_empty() => {
+                    let q_emb = outs.remove(0);
+                    let d_hits = state
+                        .store
+                        .search_vectors_for_date(
+                            space.space_id.clone(),
+                            q_emb.dense,
+                            candidate_limit,
+                            facts_date,
+                        )
+                        .await?;
+                    let s_hits = state
+                        .store
+                        .search_sparse_for_date(
+                            space.space_id.clone(),
+                            q_emb.sparse,
+                            candidate_limit,
+                            facts_date,
+                        )
+                        .await?;
+                    let dense_r: Vec<RankedHit> = d_hits
+                        .into_iter()
+                        .map(|h| RankedHit {
+                            id: h.chunk_id,
+                            score: f64::from(h.cosine),
+                        })
+                        .collect();
+                    let sparse_r: Vec<RankedHit> = s_hits
+                        .into_iter()
+                        .map(|h| RankedHit {
+                            id: h.chunk_id,
+                            score: h.score,
+                        })
+                        .collect();
+                    ("hybrid_rrf", Some(space.space_id), dense_r, sparse_r)
+                }
+                Ok(_) => {
+                    warnings.push(
+                        "embedder returned empty output; fell back to lexical FTS".to_owned(),
+                    );
+                    ("lexical_fts", None, Vec::new(), Vec::new())
+                }
+                Err(err) => {
+                    warnings.push(format!(
+                        "query embedding failed ({err}); fell back to lexical FTS"
+                    ));
+                    ("lexical_fts", None, Vec::new(), Vec::new())
+                }
+            }
+        }
+        (Some(space), Some(embedder)) => {
+            warnings.push(format!(
+                "active embedding space '{}' does not match loaded embedder space '{}'; refusing cross-space mix, fell back to lexical FTS",
+                space.space_id,
+                embedder.space().space_id
+            ));
+            ("lexical_fts", None, Vec::new(), Vec::new())
+        }
+        (Some(space), None) => {
+            warnings.push(format!(
+                "active embedding space '{}' exists but server started without a local embedder; fell back to lexical FTS",
+                space.space_id
+            ));
+            ("lexical_fts", None, Vec::new(), Vec::new())
+        }
+        (None, _) => ("lexical_fts", None, Vec::new(), Vec::new()),
+    };
+
+    if mode == "lexical_fts" {
+        let mut out = Vec::new();
+        for (idx, hit) in lex_hits.into_iter().take(limit).enumerate() {
+            let breakdown = ScoreBreakdown {
+                lexical_rank: Some(idx + 1),
+                lexical_score: Some(hit.score),
+                fused_rrf: hit.score,
+                final_score: hit.score,
+                ..ScoreBreakdown::default()
+            };
+            out.push((hit, breakdown));
+        }
+        return Ok(HybridSearchOutcome {
+            retrieval_mode: mode,
+            embedding_space_id: space_id,
+            hits: out,
+            warnings,
+        });
+    }
+
+    let mut lex_map: std::collections::HashMap<String, SearchHitRecord> =
+        std::collections::HashMap::with_capacity(lex_hits.len());
+    let lex_ranked: Vec<RankedHit> = lex_hits
+        .into_iter()
+        .map(|h| {
+            let id = h.chunk.chunk_id.to_string();
+            let score = h.score;
+            lex_map.insert(id.clone(), h);
+            RankedHit { id, score }
+        })
+        .collect();
+
+    let fused = rrf_fuse(
+        &lex_ranked,
+        &dense_ranked,
+        &sparse_ranked,
+        60.0,
+        1.0,
+        1.0,
+        0.5,
+    );
+    let mut out = Vec::new();
+    for cand in fused {
+        if out.len() >= limit {
+            break;
+        }
+        let hit_opt = if let Some(mut h) = lex_map.remove(&cand.id) {
+            h.score = cand.scores.final_score;
+            Some(h)
+        } else {
+            state
+                .store
+                .load_search_hit_by_chunk_id(cand.id.clone(), facts_date, cand.scores.final_score)
+                .await?
+        };
+        if let Some(hit) = hit_opt {
+            out.push((hit, cand.scores));
+        }
+    }
+
+    Ok(HybridSearchOutcome {
+        retrieval_mode: mode,
+        embedding_space_id: space_id,
+        hits: out,
+        warnings,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct SearchHitDto {
+    score: f64,
+    applicability: SearchApplicability,
+    document: DocumentSummary,
+    version: VersionDto,
+    unit: UnitSummary,
+    chunk: ChunkSummary,
+    citation: CitationDto,
+}
+
+#[derive(Debug, Serialize)]
+struct CitationDto {
+    start_byte: u32,
+    end_byte: u32,
+    before: String,
+    quote: String,
+    after: String,
+    truncated_before: bool,
+    truncated_after: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct DocumentSummary {
+    corpus: String,
+    source_id: String,
+    document_kind: String,
+    parent_source_id: Option<String>,
+    title: Option<String>,
+    canonical_uri: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct VersionDto {
+    version_id: String,
+    version_key: String,
+    valid_from: Option<String>,
+    valid_to: Option<String>,
+    validity_state: String,
+    publication_date: Option<String>,
+    status: String,
+    source_artifact_id: String,
+}
+
+#[derive(Debug, Serialize)]
+struct UnitSummary {
+    unit_id: String,
+    unit_kind: String,
+    ordinal: u32,
+    title_context: Option<String>,
+    display_text: String,
+    source_path: String,
+    source_element_path: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ChunkSummary {
+    chunk_id: String,
+    chunker_version: String,
+    ordinal: u32,
+    byte_start: u32,
+    byte_end: u32,
+    text: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DocumentResponse {
+    document: DocumentSummary,
+    versions: Vec<VersionDto>,
+    units: Vec<UnitDto>,
+    source: Option<SourceDto>,
+    temporal: Option<TemporalSelection>,
+}
+
+#[derive(Debug, Serialize)]
+struct UnitDto {
+    unit_id: String,
+    unit_kind: String,
+    ordinal: u32,
+    title_context: Option<String>,
+    display_text: String,
+    source_path: String,
+    source_element_path: String,
+    content_digest: String,
+    chunks: Vec<ChunkSummary>,
+}
+
+#[derive(Debug, Serialize)]
+struct SourceDto {
+    artifact_id: String,
+    source_key: String,
+    source_url: String,
+    sha256: String,
+    byte_length: u64,
+    retrieved_at: String,
+    license_id: String,
+    local_path: String,
+}
+
+#[derive(Debug, Serialize)]
+struct VersionsResponse {
+    document: DocumentSummary,
+    versions: Vec<VersionDto>,
+}
+
+async fn search(
+    State(state): State<AppState>,
+    payload: Result<Json<SearchRequest>, JsonRejection>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let Json(request) = payload.map_err(|rejection| {
+        ApiError::new(rejection.status(), "INVALID_REQUEST", rejection.body_text())
+    })?;
+    let query = request.query.trim().to_owned();
+    if query.is_empty() {
+        return Err(ApiError::bad_request(
+            "EMPTY_QUERY",
+            "query must not be empty",
+        ));
+    }
+    if query.chars().count() > 500 {
+        return Err(ApiError::bad_request(
+            "QUERY_TOO_LONG",
+            "query must be at most 500 characters",
+        ));
+    }
+
+    let limit = request.limit.unwrap_or(10).clamp(1, 50);
+    let facts_date = match request.facts_date.as_deref() {
+        Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
+        _ => None,
+    };
+
+    let outcome = run_hybrid_search(&state, &query, limit, facts_date).await?;
+
+    Ok(Json(SearchResponse {
+        query,
+        facts_date: facts_date.map(|date| date.to_string()),
+        temporal_policy: if facts_date.is_some() {
+            "strict"
+        } else {
+            "none"
+        },
+        retrieval_mode: outcome.retrieval_mode,
+        embedding_space_id: outcome.embedding_space_id,
+        hits: outcome
+            .hits
+            .into_iter()
+            .map(|(hit, _)| hit_to_dto(hit))
+            .collect(),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DocumentQuery {
+    #[serde(default)]
+    facts_date: Option<String>,
+}
+
+async fn document(
+    State(state): State<AppState>,
+    Path((corpus, source_id)): Path<(String, String)>,
+    Query(query): Query<DocumentQuery>,
+) -> Result<Json<DocumentResponse>, ApiError> {
+    let corpus = parse_corpus(&corpus)?;
+    let view = state
+        .store
+        .get_document(corpus, source_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("DOCUMENT_NOT_FOUND", "document not found"))?;
+
+    let temporal = match query.facts_date.as_deref() {
+        Some(value) if !value.trim().is_empty() => {
+            let date = parse_date(value)?;
+            Some(
+                state
+                    .store
+                    .select_as_of(view.document.document_id, date)
+                    .await?,
+            )
+        }
+        _ => None,
+    };
+
+    Ok(Json(DocumentResponse {
+        document: document_summary(&view.document),
+        versions: view.versions.iter().map(version_dto).collect(),
+        units: view
+            .units
+            .iter()
+            .map(|entry| UnitDto {
+                unit_id: entry.unit.unit_id.to_string(),
+                unit_kind: entry.unit.unit_kind.clone(),
+                ordinal: entry.unit.ordinal,
+                title_context: entry.unit.title_context.clone(),
+                display_text: entry.unit.display_text.clone(),
+                source_path: entry.unit.source_path.clone(),
+                source_element_path: entry.unit.source_element_path.clone(),
+                content_digest: entry.unit.content_digest.to_hex(),
+                chunks: entry.chunks.iter().map(chunk_dto).collect(),
+            })
+            .collect(),
+        source: view.source.as_ref().map(source_dto),
+        temporal,
+    }))
+}
+
+async fn document_versions(
+    State(state): State<AppState>,
+    Path((corpus, source_id)): Path<(String, String)>,
+) -> Result<Json<VersionsResponse>, ApiError> {
+    let corpus = parse_corpus(&corpus)?;
+    let view = state
+        .store
+        .get_document(corpus, source_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("DOCUMENT_NOT_FOUND", "document not found"))?;
+
+    Ok(Json(VersionsResponse {
+        document: document_summary(&view.document),
+        versions: view.versions.iter().map(version_dto).collect(),
+    }))
+}
+
+pub(crate) fn hit_to_dto(hit: SearchHitRecord) -> SearchHitDto {
+    let citation = citation_dto(&hit);
+    SearchHitDto {
+        score: hit.score,
+        applicability: hit.applicability,
+        document: document_summary(&hit.document),
+        version: version_dto(&hit.version),
+        unit: UnitSummary {
+            unit_id: hit.unit.unit_id.to_string(),
+            unit_kind: hit.unit.unit_kind.clone(),
+            ordinal: hit.unit.ordinal,
+            title_context: hit.unit.title_context.clone(),
+            display_text: hit.unit.display_text.clone(),
+            source_path: hit.unit.source_path.clone(),
+            source_element_path: hit.unit.source_element_path.clone(),
+        },
+        chunk: chunk_dto(&hit.chunk),
+        citation,
+    }
+}
+
+fn citation_dto(hit: &SearchHitRecord) -> CitationDto {
+    let text = &hit.unit.display_text;
+    let start = (hit.chunk.byte_start as usize).min(text.len());
+    let end = (hit.chunk.byte_end as usize).min(text.len());
+    let start = floor_char_boundary(text, start);
+    let end = ceil_char_boundary(text, end.max(start));
+
+    let before_full = &text[..start];
+    let quote = text[start..end].to_owned();
+    let after_full = &text[end..];
+
+    let (before, truncated_before) = tail_chars(before_full, 600);
+    let (after, truncated_after) = head_chars(after_full, 600);
+
+    CitationDto {
+        start_byte: start as u32,
+        end_byte: end as u32,
+        before,
+        quote,
+        after,
+        truncated_before,
+        truncated_after,
+    }
+}
+
+fn document_summary(document: &LegalDocument) -> DocumentSummary {
+    DocumentSummary {
+        corpus: document.corpus.to_string(),
+        source_id: document.source_id.clone(),
+        document_kind: document.document_kind.clone(),
+        parent_source_id: document.parent_source_id.clone(),
+        title: document.title.clone(),
+        canonical_uri: document.canonical_uri.clone(),
+    }
+}
+
+fn version_dto(version: &LegalVersion) -> VersionDto {
+    VersionDto {
+        version_id: version.version_id.to_string(),
+        version_key: version.version_key.clone(),
+        valid_from: version.valid_from.map(|value| value.to_string()),
+        valid_to: version.valid_to.map(|value| value.to_string()),
+        validity_state: version.validity_state.to_string(),
+        publication_date: version.publication_date.map(|value| value.to_string()),
+        status: version.status.clone(),
+        source_artifact_id: version.source_artifact_id.0.clone(),
+    }
+}
+
+fn chunk_dto(chunk: &frenchadmin_domain::Chunk) -> ChunkSummary {
+    ChunkSummary {
+        chunk_id: chunk.chunk_id.to_string(),
+        chunker_version: chunk.chunker_version.clone(),
+        ordinal: chunk.ordinal,
+        byte_start: chunk.byte_start,
+        byte_end: chunk.byte_end,
+        text: chunk.text.clone(),
+    }
+}
+
+fn source_dto(source: &frenchadmin_domain::SourceArtifact) -> SourceDto {
+    SourceDto {
+        artifact_id: source.artifact_id.0.clone(),
+        source_key: source.source_key.clone(),
+        source_url: source.source_url.clone(),
+        sha256: source.sha256.to_hex(),
+        byte_length: source.byte_length,
+        retrieved_at: source.retrieved_at.to_rfc3339(),
+        license_id: source.license_id.clone(),
+        local_path: source.local_path.clone(),
+    }
+}
+
+fn parse_corpus(value: &str) -> Result<Corpus, ApiError> {
+    value
+        .parse()
+        .map_err(|_| ApiError::bad_request("UNKNOWN_CORPUS", format!("unknown corpus {value:?}")))
+}
+
+pub(crate) fn parse_date(value: &str) -> Result<NaiveDate, ApiError> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| {
+        ApiError::unprocessable(
+            "INVALID_DATE",
+            format!("facts_date must be an ISO date (YYYY-MM-DD), got {value:?}"),
+        )
+    })
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_char_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
+fn tail_chars(text: &str, max: usize) -> (String, bool) {
+    let mut chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return (text.to_owned(), false);
+    }
+    chars.drain(..chars.len() - max);
+    (format!("…{}", chars.into_iter().collect::<String>()), true)
+}
+
+fn head_chars(text: &str, max: usize) -> (String, bool) {
+    let mut chars = text.chars();
+    let mut output = String::new();
+    for _ in 0..max {
+        match chars.next() {
+            Some(character) => output.push(character),
+            None => return (text.to_owned(), false),
+        }
+    }
+    if chars.next().is_some() {
+        output.push('…');
+        (output, true)
+    } else {
+        (text.to_owned(), false)
+    }
+}
+
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+    retryable: bool,
+    details: Value,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+            retryable: false,
+            details: Value::Null,
+        }
+    }
+
+    fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
+    }
+
+    fn unprocessable(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
+    }
+
+    fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, code, message)
+    }
+
+    fn unauthorized(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, code, message)
+    }
+
+    fn internal(code: &'static str, message: impl Into<String>) -> Self {
+        let mut error = Self::new(StatusCode::INTERNAL_SERVER_ERROR, code, message);
+        error.retryable = true;
+        error
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        Self::internal("STORE_ERROR", error.to_string())
+    }
+}
+
+impl From<AppStoreError> for ApiError {
+    fn from(error: AppStoreError) -> Self {
+        match error {
+            AppStoreError::NotFound => Self::not_found("NOT_FOUND", "record not found"),
+            other => Self::internal("STORE_ERROR", other.to_string()),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let body = json!({
+            "code": self.code,
+            "message": self.message,
+            "request_id": Uuid::new_v4().to_string(),
+            "retryable": self.retryable,
+            "details": self.details,
+        });
+        (self.status, Json(body)).into_response()
+    }
+}

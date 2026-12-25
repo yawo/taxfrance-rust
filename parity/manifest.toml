@@ -1,0 +1,44 @@
+# Pinned golden parity set: the same members run through the current Python
+# pipeline (parity/python_capture.py) and the Rust parsers
+# (`frenchadmin eval capture`). Paths are relative to this file.
+
+expected_changes = "expected-changes.toml"
+
+[parity]
+chunk_size = 7500
+chunk_overlap = 500
+length_function = "len"
+min_fill_ratio = 0.70
+source_snapshot = "golden-fixtures-2026-12-25"
+
+[[member]]
+corpus = "legi"
+file = "../fixtures/legi/LEGIARTI000020194702.xml"
+source_path = "LEGIARTI000020194702.xml"
+
+[[member]]
+corpus = "legi"
+file = "../fixtures/legi/LEGIARTI000006304057.xml"
+source_path = "LEGIARTI000006304057.xml"
+
+[[member]]
+corpus = "jade"
+file = "../fixtures/jade/CETATEXT000054993130.xml"
+source_path = "CETATEXT000054993130.xml"
+
+[[member]]
+corpus = "jade"
+file = "../fixtures/jade/CETATEXT000054987858.xml"
+source_path = "CETATEXT000054987858.xml"
+
+[[member]]
+corpus = "bofip"
+file = "../fixtures/bofip/3891-PGP/document.xml"
+html = "../fixtures/bofip/3891-PGP/data.html"
+source_path = "BOFiP/documents/Contenu/Commentaire/IF/3891-PGP/2026-12-09/document.xml"
+
+[[member]]
+corpus = "bofip"
+file = "../fixtures/bofip/117-PGP/document.xml"
+html = "../fixtures/bofip/117-PGP/data.html"
+source_path = "BOFiP/documents/Contenu/Commentaire/IF/117-PGP/2026-12-09/document.xml"

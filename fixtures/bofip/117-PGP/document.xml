@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<document type="Contenu">
+  <parts><part>
+    <dataType>text/html</dataType>
+    <dataRef>data.html</dataRef>
+  </part></parts>
+  <dc:dublincore xmlns:dc="http://purl.org/dc/elements/1.1">
+    <dc:title><![CDATA[IF - Taxe foncière sur les propriétés bâties - Champ d’application et territorialité - Propriétés imposables - Constructions proprement dites]]></dc:title>
+    <dc:date>2026-12-09</dc:date>
+    <dc:creator>F2</dc:creator>
+    <dc:subject>IF</dc:subject>
+    <dc:subject>TFB</dc:subject>
+    <dc:publisher>Ministère de l'Action et des Comptes publics - DGFiP (France)</dc:publisher>
+    <dc:format>text/html</dc:format>
+    <dc:identifier>117-PGP</dc:identifier>
+    <dc:identifier>https://bofip.impots.gouv.fr/bofip/117-PGP.html/identifiant=BOI-IF-TFB-10-10-10-20261209</dc:identifier>
+    <dc:source>Bulletin Officiel des Finances Publiques - Impôts</dc:source>
+    <dc:language>fr-FR</dc:language>
+    <dc:relation  type="references">Contenu:121-PGP</dc:relation>
+    <dc:relation  type="references">Actualite:15188-PGP</dc:relation>
+    <dc:relation  type="references">Contenu:262-PGP</dc:relation>
+    <dc:relation  type="references">Contenu:312-PGP</dc:relation>
+    <dc:relation  type="references">Contenu:3891-PGP</dc:relation>
+    <dc:coverage>République française</dc:coverage>
+    <dc:rights>Accès libre - réutilisation soumise à licence</dc:rights>
+  </dc:dublincore>
+  <bofip:bodgfip xmlns:bofip="https://bofip.impots.gouv.fr">
+    <bofip:contenu_type>Commentaire</bofip:contenu_type>
+    <bofip:contenu_niveau>Enfant</bofip:contenu_niveau>
+    <bofip:contenu_id>BOI-IF-TFB-10-10-10-20261209</bofip:contenu_id>
+    <bofip:contenu_directeur_publication>Amélie Verdier, directrice générale des finances publiques</bofip:contenu_directeur_publication>
+    <bofip:contenu_isbn>2262-1954</bofip:contenu_isbn>
+  </bofip:bodgfip>
+</document>

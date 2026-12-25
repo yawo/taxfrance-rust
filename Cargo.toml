@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/parser",
+    "crates/parity",
+    "crates/crossref",
+    "crates/decider",
+    "crates/retrieval",
+    "crates/embed-onnx",
+    "crates/subset",
+    "crates/corpus-dila",
+    "crates/config",
+    "crates/store-sqlite",
+    "crates/store-postgres",
+    "crates/pipeline",
+    "crates/server",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.94"
+repository = "https://github.com/local/frenchadmin"
+
+[workspace.dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hex = "0.4"
+md-5 = "=0.11.0"
+quick-xml = "=0.42.0"
+scraper = "=0.29.0"
+ego-tree = "0.11"
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "=0.11.3"
+tar = "0.4"
+tempfile = "3"
+toml = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

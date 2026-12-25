@@ -1,0 +1,20 @@
+[package]
+name = "frenchadmin-embed-onnx"
+description = "Local BGE-M3 ONNX Runtime embedder implementing frenchadmin_retrieval::Embedder with strict SHA-256 verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+frenchadmin-domain = { path = "../domain" }
+frenchadmin-retrieval = { path = "../retrieval" }
+ort = "=2.0.0-rc.15"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tokenizers = "0.23.2"
+
+[dev-dependencies]
+uuid.workspace = true

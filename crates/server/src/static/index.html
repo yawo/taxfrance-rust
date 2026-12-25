@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Frenchadmin — Droit fiscal français (runtime Rust local)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f2ea;
+      --bg-subtle: #ece7db;
+      --panel: #fffdf8;
+      --ink: #1b221e;
+      --muted: #5a645e;
+      --line: #d6cfc0;
+      --accent: #1d5a47;
+      --accent-hover: #174939;
+      --accent-soft: #d9eae3;
+      --legi: #1d4f7a;
+      --legi-soft: #dce8f3;
+      --bofip: #6e4f16;
+      --bofip-soft: #f3ead3;
+      --jade: #5a3466;
+      --jade-soft: #ece1ef;
+      --mark: #f6df8e;
+      --danger: #9c3429;
+      --danger-soft: #f8e2df;
+      --warn: #855600;
+      --warn-soft: #f7ecd2;
+      --shadow: 0 1px 2px rgba(20, 26, 22, 0.05), 0 4px 14px rgba(20, 26, 22, 0.04);
+      --radius: 12px;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111513;
+        --bg-subtle: #181e1b;
+        --panel: #1a201d;
+        --ink: #ede9df;
+        --muted: #a2aca6;
+        --line: #2f3833;
+        --accent: #8ad4b5;
+        --accent-hover: #a2dec4;
+        --accent-soft: #1d342a;
+        --legi: #8ec1ee;
+        --legi-soft: #1b2c3c;
+        --bofip: #e3c177;
+        --bofip-soft: #332a17;
+        --jade: #d5aee0;
+        --jade-soft: #2e1f33;
+        --mark: #695216;
+        --danger: #f29a90;
+        --danger-soft: #3a1f1c;
+        --warn: #f0c26b;
+        --warn-soft: #342812;
+        --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.52; font-size: 15px; }
+    a { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+    header {
+      position: sticky; top: 0; z-index: 20;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      box-shadow: var(--shadow);
+      padding: .85rem 1.25rem .7rem;
+    }
+    .wrap { max-width: 1220px; margin: 0 auto; }
+    .brand { display: flex; justify-content: space-between; gap: .75rem; align-items: center; flex-wrap: wrap; }
+    .brand-left { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+    .brand h1 { font-family: ui-serif, Georgia, Cambria, serif; font-size: 1.48rem; letter-spacing: -.015em; margin: 0; }
+    .brand-right { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
+    .privacy-pill {
+      font-size: .75rem; padding: .2rem .6rem; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent); font-weight: 600;
+      border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    }
+    .backend-pill {
+      font-size: .74rem; padding: .18rem .5rem; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, monospace;
+    }
+    nav[role="tablist"] {
+      display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .7rem;
+    }
+    nav button[role="tab"] {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      border-radius: 8px; padding: .38rem .72rem; font: inherit; font-size: .86rem;
+      font-weight: 500; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+    }
+    nav button[role="tab"]:hover { background: var(--bg-subtle); color: var(--ink); }
+    nav button[role="tab"][aria-selected="true"] {
+      background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600;
+    }
+    .auth-bar {
+      display: none; margin-top: .65rem; padding-top: .65rem; border-top: 1px dashed var(--line);
+      gap: .5rem; align-items: center; flex-wrap: wrap;
+    }
+    .auth-bar.open { display: flex; }
+
+    main { max-width: 1220px; margin: 1.25rem auto 4rem; padding: 0 1.25rem; }
+    section[role="tabpanel"] { display: none; }
+    section[role="tabpanel"].active { display: block; animation: fadeIn .14s ease-out; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 1rem 1.15rem; margin-bottom: .9rem; box-shadow: var(--shadow);
+    }
+    .card.tight { padding: .75rem .95rem; }
+    .card h3, .card h4 { margin: 0 0 .5rem; font-family: ui-serif, Georgia, serif; }
+    .row { display: flex; gap: .55rem; flex-wrap: wrap; align-items: center; }
+    .spread { justify-content: space-between; }
+    .filters { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; margin-top: .65rem; font-size: .85rem; }
+    .filters label { display: inline-flex; gap: .3rem; align-items: center; cursor: pointer; }
+
+    input, select, textarea {
+      font: inherit; font-size: .92rem; color: var(--ink); background: var(--bg);
+      border: 1px solid var(--line); border-radius: 8px; padding: .48rem .65rem;
+    }
+    input[type="search"], input.grow, textarea.grow { flex: 1 1 16rem; min-width: 0; }
+    textarea { width: 100%; min-height: 3.4rem; resize: vertical; }
+    button { font: inherit; }
+    button.primary {
+      border: 0; border-radius: 8px; background: var(--accent); color: var(--panel);
+      font-size: .9rem; font-weight: 600; padding: .5rem .95rem; cursor: pointer;
+      transition: background .15s, opacity .15s;
+    }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.secondary {
+      border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink);
+      font-size: .84rem; padding: .38rem .72rem; cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+    button.secondary:hover:not(:disabled) { background: var(--bg-subtle); border-color: var(--muted); }
+    button.danger {
+      border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent);
+      border-radius: 8px; background: var(--danger-soft); color: var(--danger);
+      font-size: .84rem; font-weight: 600; padding: .38rem .72rem; cursor: pointer;
+    }
+    button.link-btn {
+      border: 0; background: transparent; color: var(--accent); padding: 0; cursor: pointer;
+      font-family: ui-monospace, SFMono-Regular, monospace; font-size: .82rem;
+      text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px;
+    }
+    button:disabled { opacity: .55; cursor: progress; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: .25rem;
+      font-size: .73rem; padding: .14rem .46rem; border-radius: 6px;
+      border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, monospace;
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+    .badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: var(--warn-soft); }
+    .badge.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-soft); }
+    .badge.legi { color: var(--legi); border-color: color-mix(in srgb, var(--legi) 40%, transparent); background: var(--legi-soft); }
+    .badge.bofip { color: var(--bofip); border-color: color-mix(in srgb, var(--bofip) 40%, transparent); background: var(--bofip-soft); }
+    .badge.jade { color: var(--jade); border-color: color-mix(in srgb, var(--jade) 40%, transparent); background: var(--jade-soft); }
+
+    mark { background: var(--mark); color: inherit; padding: 0 .12em; border-radius: 3px; }
+    .legal-prose {
+      font-family: ui-serif, Georgia, Cambria, serif;
+      font-size: .99rem; line-height: 1.66; white-space: pre-wrap;
+      margin: .5rem 0 0; color: var(--ink);
+    }
+    .quote-text { margin: .55rem 0 0; font-size: .96rem; line-height: 1.6; }
+    .meta-line { margin: .35rem 0 0; font-size: .82rem; color: var(--muted); display: flex; gap: .6rem; flex-wrap: wrap; }
+    .summary-bar {
+      display: flex; justify-content: space-between; align-items: center; gap: .6rem;
+      flex-wrap: wrap; margin-bottom: .75rem; font-size: .84rem; color: var(--muted);
+    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: .65rem; margin-bottom: .9rem; }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: .75rem .9rem; box-shadow: var(--shadow);
+    }
+    .kpi .label { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .kpi .val { font-size: 1.38rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: .15rem; }
+
+    pre {
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+      padding: .75rem; overflow: auto; font-size: .8rem; max-height: 28rem;
+      margin: .45rem 0 0;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    th, td { text-align: left; border-bottom: 1px solid var(--line); padding: .5rem .55rem; vertical-align: top; }
+    th { font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; }
+    .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-size: .82rem; }
+    .muted { color: var(--muted); font-size: .85rem; }
+    .err-text { color: var(--danger); font-weight: 600; }
+    .alert {
+      border-radius: 10px; padding: .65rem .85rem; margin-bottom: .8rem; font-size: .86rem;
+      border: 1px solid var(--line);
+    }
+    .alert.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+    .alert.err { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+    .alert.ok { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+
+    .svg-box {
+      background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+      overflow: hidden; margin-bottom: .85rem;
+    }
+    .svg-box svg { display: block; width: 100%; height: 340px; }
+    .review-actions { margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--line); }
+    .spinner {
+      display: inline-block; width: .85em; height: .85em; border: 2px solid var(--line);
+      border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    details summary { cursor: pointer; font-size: .85rem; color: var(--muted); user-select: none; }
+    footer {
+      max-width: 1220px; margin: 2rem auto; padding: 1rem 1.25rem 0;
+      border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem;
+      display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+    }
+    @media (max-width: 680px) {
+      header { position: static; }
+      .brand h1 { font-size: 1.25rem; }
+      .svg-box svg { height: 260px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand">
+        <div class="brand-left">
+          <h1>Frenchadmin</h1>
+          <span class="badge">/api/v1</span>
+          <span id="backend-pill" class="backend-pill" hidden></span>
+        </div>
+        <div class="brand-right">
+          <span class="privacy-pill">Local uniquement · Synthèse distante désactivée</span>
+          <button type="button" class="secondary" id="auth-toggle" aria-expanded="false">Jeton API</button>
+        </div>
+      </div>
+
+      <div id="auth-bar" class="auth-bar" aria-label="Authentification bearer">
+        <label class="muted" for="auth-token-input">Bearer token (session uniquement, jamais envoyé ailleurs)</label>
+        <input id="auth-token-input" class="grow" type="password" autocomplete="off" placeholder="Coller FRENCHADMIN_TOKEN_READER / REVIEWER / ADMIN">
+        <button type="button" class="primary" id="auth-save">Appliquer</button>
+        <button type="button" class="secondary" id="auth-clear">Effacer</button>
+        <span id="auth-status" class="muted"></span>
+      </div>
+
+      <nav role="tablist" aria-label="Vues principales">
+        <button role="tab" id="t-search" aria-controls="tab-search" aria-selected="true" data-tab="search">Recherche</button>
+        <button role="tab" id="t-debug" aria-controls="tab-debug" aria-selected="false" data-tab="debug" tabindex="-1">Debug</button>
+        <button role="tab" id="t-chat" aria-controls="tab-chat" aria-selected="false" data-tab="chat" tabindex="-1">Chat (preuves)</button>
+        <button role="tab" id="t-graph" aria-controls="tab-graph" aria-selected="false" data-tab="graph" tabindex="-1">Graphe</button>
+        <button role="tab" id="t-reader" aria-controls="tab-reader" aria-selected="false" data-tab="reader" tabindex="-1">Lecteur</button>
+        <button role="tab" id="t-reviews" aria-controls="tab-reviews" aria-selected="false" data-tab="reviews" tabindex="-1">Revue humaine</button>
+        <button role="tab" id="t-decisions" aria-controls="tab-decisions" aria-selected="false" data-tab="decisions" tabindex="-1">Décisions</button>
+        <button role="tab" id="t-corpora" aria-controls="tab-corpora" aria-selected="false" data-tab="corpora" tabindex="-1">Corpus &amp; métriques</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section role="tabpanel" id="tab-search" aria-labelledby="t-search" class="active">
+      <div class="card">
+        <form id="f-search">
+          <div class="row">
+            <input id="q-search" class="grow" type="search" placeholder="Ex. taxe foncière, fiducie, article 1380 CGI, L. 80 A LPF" required>
+            <label class="muted">Date des faits <input id="d-search" type="date"></label>
+            <label class="muted">Max <select id="l-search"><option>10</option><option>20</option><option>50</option></select></label>
+            <button class="primary" type="submit" id="b-search">Rechercher</button>
+          </div>
+          <div class="filters">
+            <span class="muted">Filtrer affichage :</span>
+            <label><input type="checkbox" name="s-corpus" value="legi" checked> <span class="badge legi">legi</span></label>
+            <label><input type="checkbox" name="s-corpus" value="bofip" checked> <span class="badge bofip">bofip</span></label>
+            <label><input type="checkbox" name="s-corpus" value="jade" checked> <span class="badge jade">jade</span></label>
+          </div>
+        </form>
+      </div>
+      <div id="out-search" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-debug" aria-labelledby="t-debug">
+      <div class="card">
+        <form id="f-debug" class="row">
+          <input id="q-debug" class="grow" type="search" placeholder="Requête à inspecter (expansion acronymes, RRF dense/sparse/FTS, autorité)" required>
+          <label class="muted">Date <input id="d-debug" type="date"></label>
+          <button class="primary" type="submit" id="b-debug">Inspecter</button>
+        </form>
+        <p class="muted" style="margin:.55rem 0 0">La requête n'est jamais retenue côté serveur (<span class="mono">query_retained: false</span>). Navigation clavier : ← / → sur les onglets.</p>
+      </div>
+      <div id="out-debug" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-chat" aria-labelledby="t-chat">
+      <div class="card">
+        <form id="f-chat" class="row">
+          <input id="q-chat" class="grow" type="search" placeholder="Question juridique (retourne les preuves sourcées et la liste de suffisance)" required>
+          <label class="muted">Date des faits <input id="d-chat" type="date"></label>
+          <button class="primary" type="submit" id="b-chat">Vérifier les preuves</button>
+        </form>
+        <p class="muted" style="margin:.55rem 0 0">Aucun modèle de synthèse distant n'est accessible (<span class="mono">POST /api/synthesize → 410 Gone</span>). En l'absence de générateur local approuvé, la réponse expose uniquement les extraits validés et les conditions de suffisance.</p>
+      </div>
+      <div id="out-chat" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-graph" aria-labelledby="t-graph">
+      <div class="card">
+        <form id="f-graph" class="row">
+          <input id="g-seeds" class="grow" placeholder="IDs sources séparés par virgule (ex. LEGIARTI000020194702)" required>
+          <label class="muted">Prof. <select id="g-depth"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+          <input id="g-rel" placeholder="Relations (ex. CITES,COMMENTS)">
+          <label class="muted">Date <input id="g-date" type="date"></label>
+          <button class="primary" type="submit" id="b-graph">Explorer</button>
+        </form>
+      </div>
+      <div id="out-graph" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-reader" aria-labelledby="t-reader">
+      <div class="card">
+        <form id="f-reader" class="row">
+          <select id="r-corpus" aria-label="Corpus"><option value="legi">legi</option><option value="bofip">bofip</option><option value="jade">jade</option></select>
+          <input id="r-id" class="grow" placeholder="ID source (ex. LEGIARTI000020194702, 3891-PGP, CETATEXT000054993130)" required>
+          <label class="muted">Date des faits <input id="r-date" type="date"></label>
+          <button class="primary" type="submit" id="b-reader">Ouvrir</button>
+        </form>
+      </div>
+      <div id="out-reader" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-reviews" aria-labelledby="t-reviews">
+      <div class="card row spread">
+        <div class="row">
+          <label class="muted">État <select id="rv-state"><option value="pending">pending</option><option value="deferred">deferred</option><option value="resolved">resolved</option><option value="">tous</option></select></label>
+          <label class="muted">Relecteur <input id="rv-reviewer" value="local-reviewer" placeholder="identifiant"></label>
+          <button type="button" class="secondary" id="rv-load">Actualiser</button>
+        </div>
+        <span class="muted">Corpus public uniquement · événements immuables (<span class="mono">review_event</span> append-only).</span>
+      </div>
+      <div id="out-reviews" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-decisions" aria-labelledby="t-decisions">
+      <div class="card">
+        <form id="f-dec" class="row">
+          <input id="dec-id" class="grow" placeholder="Identifiant de décision (public_ingest uniquement)" required>
+          <button class="primary" type="submit" id="b-dec">Charger</button>
+        </form>
+      </div>
+      <div id="out-dec" aria-live="polite"></div>
+    </section>
+
+    <section role="tabpanel" id="tab-corpora" aria-labelledby="t-corpora">
+      <div class="card row spread">
+        <div class="row">
+          <button type="button" class="secondary" id="c-load">Actualiser corpus &amp; métriques</button>
+          <span class="badge ok">Licence ouverte 2.0 (DILA / DGFiP)</span>
+        </div>
+        <span class="muted">Les métriques Prometheus requièrent le rôle <span class="mono">admin</span> si RBAC est activé.</span>
+      </div>
+      <div id="out-corpora" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Aide à la recherche documentaire uniquement — ne constitue pas un conseil juridique ou fiscal.</span>
+    <span>Aucune donnée utilisateur ne quitte la machine · Aucun CDN externe.</span>
+  </footer>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const TOKEN_KEY = 'frenchadmin_session_token';
+      const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const fmtNum = (n) => Number(n ?? 0).toLocaleString('fr-FR');
+      const fmtScore = (v) => (v == null || Number.isNaN(Number(v))) ? '—' : Number(v).toFixed(4);
+      const corpusClass = (c) => ['legi','bofip','jade'].includes(c) ? c : '';
+
+      const getToken = () => sessionStorage.getItem(TOKEN_KEY) || '';
+      const setToken = (t) => t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY);
+
+      const authStatus = () => {
+        const el = document.getElementById('auth-status');
+        el.textContent = getToken() ? 'Jeton actif pour cet onglet' : 'Aucun jeton défini';
+      };
+
+      const api = async (path, opts = {}) => {
+        const headers = Object.assign({}, opts.headers || {});
+        const tok = getToken();
+        if (tok) headers['authorization'] = 'Bearer ' + tok;
+        const r = await fetch(path, Object.assign({}, opts, { headers }));
+        const text = await r.text();
+        if (!r.ok) {
+          if (r.status === 401) {
+            document.getElementById('auth-bar').classList.add('open');
+            document.getElementById('auth-toggle').setAttribute('aria-expanded', 'true');
+          }
+          let msg = text;
+          try { const j = JSON.parse(text); if (j.message) msg = `${j.code || r.status}: ${j.message}`; } catch {}
+          const err = new Error(`HTTP ${r.status} — ${msg}`);
+          err.status = r.status;
+          throw err;
+        }
+        return opts.raw ? text : JSON.parse(text);
+      };
+
+      const withLoading = async (btn, out, fn) => {
+        const prev = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Chargement…'; }
+        try {
+          await fn();
+        } catch (err) {
+          out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
+        } finally {
+          if (btn) { btn.disabled = false; btn.innerHTML = prev; }
+        }
+      };
+
+      const newIdempotencyKey = () => (crypto.randomUUID ? crypto.randomUUID() : `rev-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+      // Auth bar controls
+      document.getElementById('auth-toggle').addEventListener('click', (e) => {
+        const bar = document.getElementById('auth-bar');
+        const open = bar.classList.toggle('open');
+        e.currentTarget.setAttribute('aria-expanded', String(open));
+        if (open) document.getElementById('auth-token-input').focus();
+      });
+      document.getElementById('auth-save').addEventListener('click', () => {
+        setToken(document.getElementById('auth-token-input').value.trim());
+        authStatus();
+      });
+      document.getElementById('auth-clear').addEventListener('click', () => {
+        setToken('');
+        document.getElementById('auth-token-input').value = '';
+        authStatus();
+      });
+      document.getElementById('auth-token-input').value = getToken();
+      authStatus();
+
+      // Backend pill (non-fatal)
+      api('/healthz').then((h) => {
+        const pill = document.getElementById('backend-pill');
+        if (h.backend) { pill.textContent = h.backend; pill.hidden = false; }
+      }).catch(() => {});
+
+      // Tabs + keyboard navigation + URL hash sync
+      const tabs = Array.from(document.querySelectorAll('nav button[role="tab"]'));
+      const loadedTabs = new Set();
+
+      function activateTab(tabName, { focus = false, updateHash = true } = {}) {
+        const target = tabs.find((b) => b.dataset.tab === tabName) || tabs[0];
+        tabs.forEach((b) => {
+          const active = b === target;
+          b.setAttribute('aria-selected', String(active));
+          b.tabIndex = active ? 0 : -1;
+        });
+        document.querySelectorAll('section[role="tabpanel"]').forEach((p) => {
+          p.classList.toggle('active', p.id === 'tab-' + target.dataset.tab);
+        });
+        if (focus) target.focus();
+        if (updateHash) writeHash({ tab: target.dataset.tab });
+
+        if (!loadedTabs.has(target.dataset.tab)) {
+          if (target.dataset.tab === 'corpora') { loadedTabs.add('corpora'); loadCorpora(); }
+          if (target.dataset.tab === 'reviews') { loadedTabs.add('reviews'); loadReviews(); }
+        }
+      }
+
+      function readHash() {
+        return new URLSearchParams((location.hash || '').replace(/^#/, ''));
+      }
+      function writeHash(updates) {
+        const p = readHash();
+        for (const [k, v] of Object.entries(updates)) {
+          if (v) p.set(k, v); else p.delete(k);
+        }
+        const s = p.toString();
+        history.replaceState(null, '', s ? '#' + s : location.pathname);
+      }
+
+      tabs.forEach((btn, idx) => {
+        btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+        btn.addEventListener('keydown', (e) => {
+          let next = null;
+          if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+          else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = tabs.length - 1;
+          if (next !== null) {
+            e.preventDefault();
+            activateTab(tabs[next].dataset.tab, { focus: true });
+          }
+        });
+      });
+
+      // Global delegated actions (zero inline onclick handlers)
+      function openDoc(corpus, sourceId, date) {
+        document.getElementById('r-corpus').value = corpus || guessCorpus(sourceId);
+        document.getElementById('r-id').value = sourceId;
+        document.getElementById('r-date').value = date || '';
+        activateTab('reader');
+        writeHash({ tab: 'reader', corpus: document.getElementById('r-corpus').value, id: sourceId, d: date || '' });
+        loadDocument();
+      }
+      function openGraph(seedId, date) {
+        document.getElementById('g-seeds').value = seedId;
+        if (date !== undefined) document.getElementById('g-date').value = date || '';
+        activateTab('graph');
+        writeHash({ tab: 'graph', seeds: seedId });
+        loadGraph();
+      }
+      function guessCorpus(id) {
+        if (/^CETATEXT|^TA|^CAA/i.test(id)) return 'jade';
+        if (/-PGP$/i.test(id)) return 'bofip';
+        return 'legi';
+      }
+
+      document.addEventListener('click', (e) => {
+        const docBtn = e.target.closest('[data-open-doc]');
+        if (docBtn) {
+          openDoc(docBtn.dataset.corpus, docBtn.dataset.openDoc, docBtn.dataset.date || '');
+          return;
+        }
+        const graphBtn = e.target.closest('[data-open-graph]');
+        if (graphBtn) {
+          openGraph(graphBtn.dataset.openGraph, graphBtn.dataset.date);
+          return;
+        }
+      });
+
+      // Reusable citation card
+      function renderHitCard(h, factsDate, extraBadges = '') {
+        const appCls = h.applicability === 'applicable' ? 'ok' : h.applicability === 'unknown' ? 'warn' : '';
+        return `
+          <article class="card">
+            <div class="row spread">
+              <div class="row">
+                <strong>${esc(h.document.title || h.document.source_id)}</strong>
+                <span class="badge ${corpusClass(h.document.corpus)}">${esc(h.document.corpus)}</span>
+                <span class="badge mono">${esc(h.document.source_id)}</span>
+                <span class="badge ${appCls}">${esc(h.applicability)}</span>
+                ${extraBadges}
+              </div>
+              <div class="row">
+                <button type="button" class="secondary" data-open-graph="${esc(h.document.source_id)}" data-date="${esc(factsDate || '')}">Graphe</button>
+                <button type="button" class="secondary" data-open-doc="${esc(h.document.source_id)}" data-corpus="${esc(h.document.corpus)}" data-date="${esc(factsDate || '')}">Ouvrir</button>
+              </div>
+            </div>
+            <div class="meta-line">
+              <span>Effectif : <strong>${esc(h.version.valid_from || '—')} → ${esc(h.version.valid_to || '—')}</strong></span>
+              <span>Publication : ${esc(h.version.publication_date || '—')}</span>
+              <span>Statut : ${esc(h.version.status)}</span>
+              <span class="mono">UTF-8 [${h.citation.start_byte}, ${h.citation.end_byte})</span>
+              <span class="mono">score ${fmtScore(h.score)}</span>
+            </div>
+            <p class="quote-text">${esc(h.citation.before)}<mark>${esc(h.citation.quote)}</mark>${esc(h.citation.after)}</p>
+          </article>
+        `;
+      }
+
+      // 1. Search tab (client-side corpus filter over returned hits)
+      let lastSearch = null;
+      function selectedSearchCorpora() {
+        return new Set(Array.from(document.querySelectorAll('input[name="s-corpus"]:checked')).map((el) => el.value));
+      }
+      function renderSearchResults() {
+        const out = document.getElementById('out-search');
+        if (!lastSearch) return;
+        const { data, elapsedMs } = lastSearch;
+        const allowed = selectedSearchCorpora();
+        const hits = data.hits.filter((h) => allowed.has(h.document.corpus));
+        const modeBadge = data.retrieval_mode === 'hybrid_rrf'
+          ? `<span class="badge ok">hybrid_rrf</span>`
+          : `<span class="badge">${esc(data.retrieval_mode || 'lexical_fts')}</span>`;
+        const spaceBadge = data.embedding_space_id ? `<span class="badge mono">${esc(data.embedding_space_id)}</span>` : '';
+        const tempBadge = `<span class="badge ${data.temporal_policy === 'strict' ? 'ok' : ''}">temporel : ${esc(data.temporal_policy)}</span>`;
+        const bar = `<div class="summary-bar">
+          <div class="row">${modeBadge}${spaceBadge}${tempBadge}</div>
+          <span>${hits.length} / ${data.hits.length} résultat(s) · ${elapsedMs} ms</span>
+        </div>`;
+        if (!hits.length) {
+          out.innerHTML = bar + '<div class="card muted">Aucun résultat correspondant aux filtres sélectionnés.</div>';
+          return;
+        }
+        out.innerHTML = bar + hits.map((h) => renderHitCard(h, data.facts_date)).join('');
+      }
+      document.querySelectorAll('input[name="s-corpus"]').forEach((cb) => cb.addEventListener('change', renderSearchResults));
+
+      document.getElementById('f-search').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const query = document.getElementById('q-search').value.trim();
+        const facts_date = document.getElementById('d-search').value || null;
+        const limit = Number(document.getElementById('l-search').value) || 10;
+        writeHash({ tab: 'search', q: query, d: facts_date || '' });
+        withLoading(document.getElementById('b-search'), document.getElementById('out-search'), async () => {
+          const t0 = performance.now();
+          const data = await api('/api/v1/search', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query, limit, facts_date })
+          });
+          lastSearch = { data, elapsedMs: Math.round(performance.now() - t0) };
+          renderSearchResults();
+        });
+      });
+
+      // 2. Debug tab (score-breakdown table + authority + warnings)
+      document.getElementById('f-debug').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const out = document.getElementById('out-debug');
+        const query = document.getElementById('q-debug').value.trim();
+        const facts_date = document.getElementById('d-debug').value || null;
+        withLoading(document.getElementById('b-debug'), out, async () => {
+          const data = await api('/api/v1/search/debug', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query, facts_date })
+          });
+          const nq = data.normalized_query || {};
+          const warnings = (data.warnings || []).map((w) => `<div class="alert warn">${esc(w)}</div>`).join('');
+          const rows = (data.hits || []).map((row) => {
+            const h = row.hit;
+            const auth = row.authority || {};
+            const note = auth.opposability_note ? `<div class="muted" style="font-size:.74rem;margin-top:.2rem">${esc(auth.opposability_note)}</div>` : '';
+            return `<tr>
+              <td class="num">${row.rank}</td>
+              <td>
+                <button type="button" class="link-btn" data-open-doc="${esc(h.document.source_id)}" data-corpus="${esc(h.document.corpus)}" data-date="${esc(data.facts_date || '')}">${esc(h.document.source_id)}</button>
+                <span class="badge ${corpusClass(h.document.corpus)}">${esc(h.document.corpus)}</span>
+                <div class="muted" style="font-size:.78rem">${esc(h.document.title || '')}</div>
+              </td>
+              <td class="num">${row.lexical_rank ?? '—'}<div class="muted" style="font-size:.72rem">${fmtScore(row.lexical_score)}</div></td>
+              <td class="num">${row.dense_rank ?? '—'}<div class="muted" style="font-size:.72rem">${fmtScore(row.dense_score)}</div></td>
+              <td class="num">${row.sparse_rank ?? '—'}<div class="muted" style="font-size:.72rem">${fmtScore(row.sparse_score)}</div></td>
+              <td class="num"><strong>${fmtScore(row.final_score)}</strong><div class="muted" style="font-size:.72rem">rrf ${fmtScore(row.fused_rrf)}</div></td>
+              <td><span class="badge">${esc(auth.role_label || '—')}</span><div class="muted" style="font-size:.74rem">poids ${fmtScore(auth.ranking_weight)}</div>${note}</td>
+            </tr>`;
+          }).join('');
+          out.innerHTML = warnings + `
+            <div class="card">
+              <div class="row spread">
+                <div class="row">
+                  <span class="badge ${data.retrieval_mode === 'hybrid_rrf' ? 'ok' : ''}">${esc(data.retrieval_mode)}</span>
+                  ${data.embedding_space_id ? `<span class="badge mono">${esc(data.embedding_space_id)}</span>` : ''}
+                  <span class="badge ok">query_retained: ${esc(data.query_retained)}</span>
+                  <span class="badge">${data.hit_count} résultat(s)</span>
+                </div>
+              </div>
+              <div class="meta-line" style="margin-top:.55rem">
+                <span><strong>Étendue :</strong> <span class="mono">${esc(nq.expanded || '—')}</span></span>
+              </div>
+              ${(nq.expansions_applied || []).length ? `<div class="row" style="margin-top:.45rem">${nq.expansions_applied.map((x) => `<span class="badge ok">${esc(x)}</span>`).join('')}</div>` : ''}
+              ${(nq.detected_article_ids || []).length ? `<div class="row" style="margin-top:.45rem"><span class="muted">Articles détectés :</span>${nq.detected_article_ids.map((x) => `<span class="badge mono">${esc(x)}</span>`).join('')}</div>` : ''}
+            </div>
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th class="num">#</th><th>Document</th><th class="num">Lexical</th><th class="num">Dense</th><th class="num">Sparse</th><th class="num">Final</th><th>Autorité</th></tr></thead>
+                  <tbody>${rows || '<tr><td colspan="7" class="muted">Aucun résultat.</td></tr>'}</tbody>
+                </table>
+              </div>
+              <details style="margin-top:.75rem"><summary>Voir JSON brut</summary><pre>${esc(JSON.stringify(data, null, 2))}</pre></details>
+            </div>`;
+        });
+      });
+
+      // 3. Chat (evidence-pack cards)
+      document.getElementById('f-chat').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const out = document.getElementById('out-chat');
+        const query = document.getElementById('q-chat').value.trim();
+        const facts_date = document.getElementById('d-chat').value || null;
+        withLoading(document.getElementById('b-chat'), out, async () => {
+          const data = await api('/api/v1/chat', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query, facts_date })
+          });
+          const suf = data.sufficiency || {};
+          const failed = (suf.failed_conditions || []).map((c) => `<span class="badge err">${esc(c)}</span>`).join(' ');
+          const missing = (suf.missing_facts || []).length
+            ? `<div class="alert warn"><strong>Faits manquants :</strong> ${esc(suf.missing_facts.join(' · '))}</div>`
+            : '';
+          const uncert = (data.answer.uncertainties || []).length
+            ? `<p class="muted">${esc(data.answer.uncertainties.join(' '))}</p>` : '';
+          out.innerHTML = `
+            <div class="card">
+              <div class="row spread">
+                <div class="row">
+                  <span class="badge ${suf.sufficient ? 'ok' : 'warn'}">${suf.sufficient ? 'Suffisance vérifiée' : 'Insuffisant : ' + esc(suf.refusal_code || 'REFUS')}</span>
+                  <span class="badge ok">remote_synthesis_allowed: false</span>
+                  <span class="badge mono">${esc(data.answer.mode)}</span>
+                </div>
+                <span class="muted mono">empreinte ${esc((data.answer.corpus_fingerprint || '').slice(0, 12))}</span>
+              </div>
+              ${failed ? `<div class="row" style="margin-top:.55rem"><span class="muted">Conditions non satisfaites :</span> ${failed}</div>` : ''}
+              ${missing ? `<div style="margin-top:.6rem">${missing}</div>` : ''}
+              ${uncert}
+              <p class="muted" style="margin:.4rem 0 0">${esc(data.answer.disclaimer)}</p>
+            </div>
+            ${(data.evidence || []).map((h) => renderHitCard(h, data.answer.facts_date)).join('') || '<div class="card muted">Aucune preuve trouvée.</div>'}`;
+        });
+      });
+
+      // 4. Graph tab (interactive SVG + clickable table)
+      function renderGraphSvg(data) {
+        const nodes = data.nodes || [];
+        const edges = data.edges || [];
+        if (!nodes.length) return '';
+        const shownNodes = nodes.slice(0, 32);
+        const shownSet = new Set(shownNodes);
+        const seedSet = new Set(data.seeds || []);
+        const W = 900, H = 340, cx = W / 2, cy = H / 2;
+        const pos = new Map();
+        const seeds = shownNodes.filter((id) => seedSet.has(id));
+        const others = shownNodes.filter((id) => !seedSet.has(id));
+        seeds.forEach((id, i) => {
+          const offset = (i - (seeds.length - 1) / 2) * 90;
+          pos.set(id, { x: cx + offset, y: cy });
+        });
+        others.forEach((id, i) => {
+          const angle = (2 * Math.PI * i) / Math.max(others.length, 1) - Math.PI / 2;
+          const rx = others.length > 14 ? 360 : 280;
+          const ry = others.length > 14 ? 132 : 118;
+          pos.set(id, { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) });
+        });
+        const lines = edges.filter((e) => shownSet.has(e.source_entity_id) && shownSet.has(e.target_entity_id)).map((e) => {
+          const a = pos.get(e.source_entity_id), b = pos.get(e.target_entity_id);
+          const color = e.evidence_kind === 'source_metadata' ? 'var(--accent)' : 'var(--warn)';
+          return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${color}" stroke-opacity="0.55" stroke-width="1.5" />`;
+        }).join('');
+        const circles = shownNodes.map((id) => {
+          const p = pos.get(id);
+          const isSeed = seedSet.has(id);
+          const short = id.length > 18 ? id.slice(0, 16) + '…' : id;
+          return `<g class="g-node" style="cursor:pointer" data-open-graph="${esc(id)}">
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isSeed ? 11 : 7}" fill="${isSeed ? 'var(--accent)' : 'var(--panel)'}" stroke="${isSeed ? 'var(--accent)' : 'var(--muted)'}" stroke-width="2" />
+            <text x="${p.x.toFixed(1)}" y="${(p.y + (isSeed ? 24 : 19)).toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-size="10.5" font-family="ui-monospace, monospace">${esc(short)}</text>
+          </g>`;
+        }).join('');
+        const capNote = nodes.length > shownNodes.length ? `<div class="muted" style="padding:.35rem .7rem;border-top:1px solid var(--line);font-size:.78rem">SVG limité aux ${shownNodes.length} premiers nœuds sur ${nodes.length} (le tableau ci-dessous liste toutes les arêtes retournées).</div>` : '';
+        return `<div class="svg-box"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graphe des relations">${lines}${circles}</svg>${capNote}</div>`;
+      }
+
+      async function loadGraph() {
+        const out = document.getElementById('out-graph');
+        const seeds = document.getElementById('g-seeds').value.trim();
+        if (!seeds) return;
+        const p = new URLSearchParams({ entity_ids: seeds, max_depth: document.getElementById('g-depth').value });
+        if (document.getElementById('g-rel').value.trim()) p.set('relation_types', document.getElementById('g-rel').value.trim());
+        const d = document.getElementById('g-date').value;
+        if (d) p.set('facts_date', d);
+        writeHash({ tab: 'graph', seeds });
+        await withLoading(document.getElementById('b-graph'), out, async () => {
+          const data = await api('/api/v1/graph/neighborhood?' + p.toString());
+          if (!data.edges.length) { out.innerHTML = '<div class="card muted">Aucune arête trouvée pour ces graines.</div>'; return; }
+          const rows = data.edges.map((ed) => `<tr>
+            <td><button type="button" class="link-btn" data-open-graph="${esc(ed.source_entity_id)}" data-date="${esc(d)}">${esc(ed.source_entity_id)}</button> <button type="button" class="secondary" style="padding:.1rem .35rem;font-size:.7rem" data-open-doc="${esc(ed.source_entity_id)}" data-corpus="${guessCorpus(ed.source_entity_id)}" data-date="${esc(d)}" title="Ouvrir">↗</button></td>
+            <td><span class="badge">${esc(ed.relation_kind)}</span></td>
+            <td><button type="button" class="link-btn" data-open-graph="${esc(ed.target_entity_id)}" data-date="${esc(d)}">${esc(ed.target_entity_id)}</button> <button type="button" class="secondary" style="padding:.1rem .35rem;font-size:.7rem" data-open-doc="${esc(ed.target_entity_id)}" data-corpus="${guessCorpus(ed.target_entity_id)}" data-date="${esc(d)}" title="Ouvrir">↗</button></td>
+            <td><span class="badge ${ed.evidence_kind === 'source_metadata' ? 'ok' : 'warn'}">${esc(ed.evidence_kind)}</span></td>
+            <td class="muted mono">${esc(ed.valid_from || '—')} → ${esc(ed.valid_to || '—')}</td>
+            <td class="num">${ed.depth}</td>
+          </tr>`).join('');
+          out.innerHTML = `<div class="summary-bar">
+              <span>${data.nodes.length} nœud(s) · ${data.edges.length} arête(s) · prof. max ${data.max_depth}</span>
+              <span>Cliquez un nœud pour recentrer · <span class="badge ok">source_metadata</span> <span class="badge warn">extracted_mention</span></span>
+            </div>` +
+            renderGraphSvg(data) +
+            `<div class="card"><div class="table-wrap"><table><thead><tr><th>Source</th><th>Relation</th><th>Cible</th><th>Preuve</th><th>Validité</th><th class="num">Prof.</th></tr></thead><tbody>${rows}</tbody></table></div>${data.truncated ? '<p class="muted" style="margin:.5rem 0 0">Résultat tronqué au plafond de lignes.</p>' : ''}</div>`;
+        });
+      }
+      document.getElementById('f-graph').addEventListener('submit', (e) => { e.preventDefault(); loadGraph(); });
+
+      // 5. Reader tab (legal prose + versions table + temporal status + graph link)
+      async function loadDocument() {
+        const out = document.getElementById('out-reader');
+        const c = document.getElementById('r-corpus').value;
+        const rawId = document.getElementById('r-id').value.trim();
+        if (!rawId) return;
+        const d = document.getElementById('r-date').value;
+        writeHash({ tab: 'reader', corpus: c, id: rawId, d: d || '' });
+        await withLoading(document.getElementById('b-reader'), out, async () => {
+          const data = await api(`/api/v1/documents/${encodeURIComponent(c)}/${encodeURIComponent(rawId)}` + (d ? `?facts_date=${encodeURIComponent(d)}` : ''));
+          const tempBox = data.temporal
+            ? `<div class="alert ${data.temporal.state === 'selected' ? 'ok' : 'warn'}" style="margin-top:.7rem"><strong>Sélection temporelle (${esc(d)}) :</strong> <span class="mono">${esc(JSON.stringify(data.temporal))}</span></div>`
+            : '';
+          const verRows = (data.versions || []).map((v) => `<tr>
+            <td class="mono">${esc(v.version_key)}</td>
+            <td><span class="badge">${esc(v.validity_state)}</span></td>
+            <td class="mono">${esc(v.valid_from || '—')} → ${esc(v.valid_to || '—')}</td>
+            <td class="mono">${esc(v.publication_date || '—')}</td>
+            <td>${esc(v.status)}</td>
+          </tr>`).join('');
+          const units = (data.units || []).map((u) => `
+            <div class="card">
+              <div class="row spread">
+                <div class="row">
+                  <span class="badge">${esc(u.unit_kind)}</span>
+                  ${u.title_context ? `<span class="muted">${esc(u.title_context)}</span>` : ''}
+                </div>
+                <span class="muted mono">${esc(u.source_element_path)}</span>
+              </div>
+              <div class="legal-prose">${esc(u.display_text)}</div>
+            </div>`).join('');
+          out.innerHTML = `
+            <div class="card">
+              <div class="row spread">
+                <div class="row">
+                  <h3 style="margin:0">${esc(data.document.title || data.document.source_id)}</h3>
+                  <span class="badge ${corpusClass(data.document.corpus)}">${esc(data.document.corpus)}</span>
+                  <span class="badge mono">${esc(data.document.source_id)}</span>
+                </div>
+                <button type="button" class="secondary" data-open-graph="${esc(data.document.source_id)}" data-date="${esc(d)}">Explorer dans le graphe</button>
+              </div>
+              <div class="meta-line">
+                <span>Artefact SHA-256 : <span class="mono">${esc(data.source?.sha256 || '—')}</span></span>
+                <span>Licence : ${esc(data.source?.license_id || '—')}</span>
+                <span>Récupéré : ${esc(data.source?.retrieved_at || '—')}</span>
+              </div>
+              ${tempBox}
+              <details style="margin-top:.75rem" ${data.versions.length > 1 ? 'open' : ''}>
+                <summary>Chronologie des versions (${data.versions.length})</summary>
+                <div class="table-wrap" style="margin-top:.45rem">
+                  <table>
+                    <thead><tr><th>Clé</th><th>État</th><th>Intervalle effectif</th><th>Publication</th><th>Statut</th></tr></thead>
+                    <tbody>${verRows}</tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+            ${units}`;
+        });
+      }
+      document.getElementById('f-reader').addEventListener('submit', (e) => { e.preventDefault(); loadDocument(); });
+
+      // 6. Review Queue tab (interactive Accept / Reject / Correct / Defer + Idempotency-Key)
+      async function loadReviews() {
+        const out = document.getElementById('out-reviews');
+        const st = document.getElementById('rv-state').value;
+        await withLoading(document.getElementById('rv-load'), out, async () => {
+          const data = await api('/api/v1/reviews' + (st ? `?state=${encodeURIComponent(st)}` : ''));
+          if (!data.items.length) { out.innerHTML = '<div class="card muted">Aucun élément dans cette file.</div>'; return; }
+          out.innerHTML = `<div class="summary-bar"><span>${data.items.length} élément(s)</span><span>Chaque action ajoute un événement immuable signé avec <span class="mono">Idempotency-Key</span>.</span></div>` +
+            data.items.map((item) => `
+              <article class="card" data-review-card="${esc(item.item_id)}" data-input-digest="${esc(item.input_digest)}">
+                <div class="row spread">
+                  <div class="row">
+                    <span class="mono"><strong>${esc(item.item_id)}</strong></span>
+                    <span class="badge">${esc(item.item_kind)}</span>
+                    <span class="badge ${item.state === 'resolved' ? 'ok' : item.state === 'pending' ? 'warn' : ''}">${esc(item.state)}</span>
+                  </div>
+                  <span class="muted mono">priorité ${item.priority} · mention ${esc(item.mention_id)}</span>
+                </div>
+                <div class="meta-line">
+                  <span class="mono">digest ${esc((item.input_digest || '').slice(0, 16))}…</span>
+                  <span>créé ${esc(item.created_at)}</span>
+                </div>
+                ${item.state !== 'resolved' ? `
+                <div class="review-actions">
+                  <div class="row">
+                    <input class="grow rv-target" placeholder="Cible corrigée (optionnel, pour Corriger)">
+                    <select class="rv-rel" aria-label="Relation corrigée">
+                      <option value="">relation (optionnelle)</option>
+                      <option>CITES</option><option>REFERS_TO</option><option>MODIFIES</option><option>REPEALS</option>
+                      <option>CODIFIES</option><option>COMMENTS</option><option>APPLIES</option><option>INTERPRETS</option><option>REQUIRES</option>
+                    </select>
+                  </div>
+                  <div class="row" style="margin-top:.45rem">
+                    <input class="grow rv-reason" placeholder="Motif obligatoire (ex. confirmé d'après l'art. 1393 CGI)">
+                    <button type="button" class="primary" data-rv-action="accept">Accepter</button>
+                    <button type="button" class="secondary" data-rv-action="correct">Corriger</button>
+                    <button type="button" class="secondary" data-rv-action="defer">Reporter</button>
+                    <button type="button" class="danger" data-rv-action="reject">Rejeter</button>
+                  </div>
+                  <div class="rv-feedback" style="margin-top:.4rem"></div>
+                </div>` : ''}
+              </article>`).join('');
+        });
+      }
+      document.getElementById('rv-load').addEventListener('click', loadReviews);
+      document.getElementById('rv-state').addEventListener('change', loadReviews);
+
+      document.getElementById('out-reviews').addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-rv-action]');
+        if (!btn) return;
+        const card = btn.closest('[data-review-card]');
+        const itemId = card.dataset.reviewCard;
+        const inputDigest = card.dataset.inputDigest;
+        const action = btn.dataset.rvAction;
+        const reason = card.querySelector('.rv-reason').value.trim();
+        const feedback = card.querySelector('.rv-feedback');
+        if (!reason) {
+          feedback.innerHTML = '<span class="err-text">Veuillez saisir un motif avant de valider.</span>';
+          card.querySelector('.rv-reason').focus();
+          return;
+        }
+        const reviewer_id = document.getElementById('rv-reviewer').value.trim() || 'local-reviewer';
+        const corrected_target_id = card.querySelector('.rv-target').value.trim() || null;
+        const corrected_relation_kind = card.querySelector('.rv-rel').value || null;
+        btn.disabled = true;
+        try {
+          const ev = await api('/api/v1/reviews/' + encodeURIComponent(itemId), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'idempotency-key': newIdempotencyKey() },
+            body: JSON.stringify({ reviewer_id, action, corrected_target_id, corrected_relation_kind, reason, input_digest: inputDigest })
+          });
+          feedback.innerHTML = `<span class="badge ok">Événement enregistré : ${esc(ev.event_id)} (${esc(ev.action)})</span>`;
+        } catch (err) {
+          feedback.innerHTML = `<span class="err-text">${esc(err.message)}</span>`;
+          btn.disabled = false;
+        }
+      });
+
+      // 7. Decisions tab (structured card + raw JSON)
+      document.getElementById('f-dec').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const out = document.getElementById('out-dec');
+        const id = document.getElementById('dec-id').value.trim();
+        withLoading(document.getElementById('b-dec'), out, async () => {
+          const d = await api('/api/v1/decisions/' + encodeURIComponent(id));
+          out.innerHTML = `
+            <div class="card">
+              <div class="row spread">
+                <div class="row">
+                  <strong class="mono">${esc(d.decision_id)}</strong>
+                  <span class="badge">${esc(d.task)}</span>
+                  <span class="badge ${d.outcome === 'abstain' ? 'warn' : 'ok'}">${esc(d.outcome)}</span>
+                  <span class="badge ok">${esc(d.cache_scope)}</span>
+                </div>
+                <span class="muted mono">${d.duration_ms} ms</span>
+              </div>
+              <div class="meta-line">
+                <span>Backend : <span class="mono">${esc(d.backend_id)}@${esc(d.backend_version)}</span></span>
+                <span>Protocole : <span class="mono">${esc(d.protocol_version)}</span></span>
+                <span>Seuil : ${d.threshold ?? '—'}</span>
+                ${d.abstain_reason ? `<span>Abstention : <strong>${esc(d.abstain_reason)}</strong></span>` : ''}
+              </div>
+              <details style="margin-top:.7rem" open><summary>Détail JSON</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>
+            </div>`;
+        });
+      });
+
+      // 8. Corpus & Metrics tab (KPI cards + table + RBAC-friendly /metrics)
+      async function loadCorpora() {
+        const out = document.getElementById('out-corpora');
+        await withLoading(document.getElementById('c-load'), out, async () => {
+          const corpora = await api('/api/v1/corpora');
+          let metricsHtml = '';
+          try {
+            const metrics = await api('/metrics', { raw: true });
+            metricsHtml = `<div class="card"><h4>Métriques Prometheus</h4><pre>${esc(metrics)}</pre></div>`;
+          } catch (mErr) {
+            metricsHtml = `<div class="alert warn">Métriques Prometheus indisponibles (${esc(mErr.message)}). Un jeton <span class="mono">admin</span> peut être requis.</div>`;
+          }
+          const totals = corpora.reduce((acc, c) => ({
+            docs: acc.docs + c.documents,
+            vers: acc.vers + c.versions,
+            units: acc.units + c.units,
+            chunks: acc.chunks + c.chunks,
+            arts: acc.arts + c.artifacts,
+          }), { docs: 0, vers: 0, units: 0, chunks: 0, arts: 0 });
+          out.innerHTML = `
+            <div class="kpi-grid">
+              <div class="kpi"><div class="label">Documents</div><div class="val">${fmtNum(totals.docs)}</div></div>
+              <div class="kpi"><div class="label">Versions</div><div class="val">${fmtNum(totals.vers)}</div></div>
+              <div class="kpi"><div class="label">Unités</div><div class="val">${fmtNum(totals.units)}</div></div>
+              <div class="kpi"><div class="label">Chunks</div><div class="val">${fmtNum(totals.chunks)}</div></div>
+              <div class="kpi"><div class="label">Artefacts</div><div class="val">${fmtNum(totals.arts)}</div></div>
+            </div>
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Corpus</th><th class="num">Documents</th><th class="num">Versions</th><th class="num">Unités</th><th class="num">Chunks</th><th class="num">Artefacts</th></tr></thead>
+                  <tbody>${corpora.map((c) => `<tr><td><span class="badge ${corpusClass(c.corpus)}">${esc(c.corpus)}</span></td><td class="num">${fmtNum(c.documents)}</td><td class="num">${fmtNum(c.versions)}</td><td class="num">${fmtNum(c.units)}</td><td class="num">${fmtNum(c.chunks)}</td><td class="num">${fmtNum(c.artifacts)}</td></tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>` + metricsHtml;
+        });
+      }
+      document.getElementById('c-load').addEventListener('click', loadCorpora);
+
+      // Restore deep-linked state from URL hash on initial load
+      const h = readHash();
+      const initialTab = h.get('tab');
+      if (h.get('q')) document.getElementById('q-search').value = h.get('q');
+      if (h.get('d')) {
+        document.getElementById('d-search').value = h.get('d');
+        document.getElementById('r-date').value = h.get('d');
+      }
+      if (h.get('corpus')) document.getElementById('r-corpus').value = h.get('corpus');
+      if (h.get('id')) document.getElementById('r-id').value = h.get('id');
+      if (h.get('seeds')) document.getElementById('g-seeds').value = h.get('seeds');
+
+      if (initialTab) {
+        activateTab(initialTab, { updateHash: false });
+        if (initialTab === 'reader' && h.get('id')) loadDocument();
+        if (initialTab === 'graph' && h.get('seeds')) loadGraph();
+        if (initialTab === 'search' && h.get('q')) document.getElementById('f-search').dispatchEvent(new Event('submit'));
+      }
+    })();
+  </script>
+</body>
+</html>

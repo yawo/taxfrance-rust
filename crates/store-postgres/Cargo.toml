@@ -1,0 +1,25 @@
+[package]
+name = "frenchadmin-store-postgres"
+description = "PostgreSQL + pgvector prod-profile storage, French FTS, HNSW vector search and recursive CTE graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+frenchadmin-crossref = { path = "../crossref" }
+frenchadmin-decider = { path = "../decider" }
+frenchadmin-domain = { path = "../domain" }
+frenchadmin-parser = { path = "../parser" }
+frenchadmin-retrieval = { path = "../retrieval" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

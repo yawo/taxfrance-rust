@@ -1,0 +1,21 @@
+[package]
+name = "frenchadmin-corpus-dila"
+description = "Safe DILA artifact acquisition, content-addressed storage and archive extraction"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flate2.workspace = true
+frenchadmin-domain = { path = "../domain" }
+hex.workspace = true
+md-5.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]

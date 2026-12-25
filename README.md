@@ -1,0 +1,654 @@
+# FrenchAdmin (Rust Runtime)
+
+Local-first, provenance-preserving GraphRAG runtime for French tax law across **LEGI** (legislation), **JADE** (administrative jurisprudence), and **BOFiP-Impôts** (tax doctrine), rewritten in Rust (MSRV **1.94.0**, edition **2024**) with dual storage profiles: **SQLite + FTS5** (`dev`) and **PostgreSQL 18 + pgvector** (`prod`).
+
+> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **181 passing tests across 34 suites**, live PostgreSQL 18.4 + pgvector 0.8.2 conformance & backup/restore drill, live BGE-M3 ONNX INT8 embedding, and real 3-corpus DILA/DGFiP delta pilot). See [CUTOVER_PLAN.md](CUTOVER_PLAN.md) for the few remaining human/data/disk-gated items before retiring the parallel Python app.
+
+---
+
+## Table of Contents
+
+1. [Core Guarantees & Design Principles](#core-guarantees--design-principles)
+2. [Architecture & Workspace Layout](#architecture--workspace-layout)
+3. [Prerequisites & Installation](#prerequisites--installation)
+4. [Configuration Reference (`dev` vs `prod`)](#configuration-reference-dev-vs-prod)
+5. [Development Setup (SQLite `dev` Profile)](#development-setup-sqlite-dev-profile)
+6. [Production Setup (PostgreSQL 18 + pgvector `prod` Profile)](#production-setup-postgresql-18--pgvector-prod-profile)
+7. [Data Strategy & Corpus Pipeline](#data-strategy--corpus-pipeline)
+8. [Cross-Reference Engine & Relation Graph](#cross-reference-engine--relation-graph)
+9. [Embeddings & Hybrid Retrieval Strategy](#embeddings--hybrid-retrieval-strategy)
+10. [Decider Framework, Safety & Answer Contract](#decider-framework-safety--answer-contract)
+11. [HTTP API (`/api/v1`), Embedded UI & MCP Server](#http-api-apiv1-embedded-ui--mcp-server)
+12. [CLI Reference](#cli-reference)
+13. [Testing, Parity Harness & CI](#testing-parity-harness--ci)
+14. [Verified Pilot Benchmarks](#verified-pilot-benchmarks)
+15. [Operations, Backup, Rollback & Troubleshooting](#operations-backup-rollback--troubleshooting)
+16. [Documentation & Spec Index](#documentation--spec-index)
+
+---
+
+## Core Guarantees & Design Principles
+
+| Invariant | How It Is Enforced |
+|---|---|
+| **Strict privacy boundary** | Hosted Jev-compatible calls are compile-time sealed behind `PublicIngestDecisionRequest` (immutable public corpus text at ingest only — never user queries, client facts, or derived state). Legacy remote synthesis (`POST /api/synthesize`, `POST /api/v1/synthesize`) permanently returns `410 Gone` (`REMOTE_SYNTHESIS_DISABLED`). |
+| **Loopback-only by default** | `frenchadmin serve` binds `127.0.0.1:8080`. Non-loopback binds require `--allow-remote` **and** bearer-token auth (plus `privacy.tls_terminated_by_proxy = true` in `prod`). |
+| **Content-addressed SHA-256 identity** | Every raw artifact, normalized text unit, chunk, and config revision is keyed by SHA-256 (never `xxh64` as target identity). Published MD5 digests from DILA are recorded only as provenance metadata. |
+| **Temporal rigor** | Publication dates are strictly separated from validity intervals (`bounded`, `open_start`, `open_end`, `unbounded`, `unknown`). Sentinel end dates like `2999-01-01` normalize to `null` (`open_end`). Missing validity dates are **never invented**. |
+| **No silent data loss** | JADE `BLOC_TEXTUEL/CONTENU` bodies are preserved alongside `SOMMAIRE/ANA`. Malformed BOFiP relations and orphaned `document.xml`/`data.html` pairs are quarantined explicitly rather than dropped. |
+| **Zero cross-space vector mixing** | Every embedding is scoped to an isolated `embedding_space` pinned by `model_sha256`, `tokenizer_sha256`, `runtime`, `runtime_version`, `dimensions`, and `chunker_version`. Mismatched embedders refuse to mix vectors and fall back to lexical FTS with a warning. |
+| **Deterministic safe defaults** | `RuleOnlyDecider` and `evidence_pack_no_generator` are active by default. No local Jev-compatible model or prose `AnswerGenerator` is promoted until held-out French legal labels pass provisional v1 floors (`precision >= 0.99`, 95% Wilson LCB `>= 0.97`, `ECE <= 0.05`). |
+| **Append-only human review** | `review_event` enforces immutability via database `BEFORE UPDATE`/`BEFORE DELETE` triggers and `Idempotency-Key` deduplication on both SQLite and PostgreSQL. |
+
+---
+
+## Architecture & Workspace Layout
+
+```mermaid
+flowchart LR
+  subgraph Sources["Public Open-Data Feeds"]
+    LEGI["DILA LEGI<br/>(XML archives)"]
+    JADE["DILA JADE<br/>(XML archives)"]
+    BOFIP["DGFiP BOFiP<br/>(document.xml + data.html)"]
+  end
+
+  subgraph Ingest["Ingest & Parsing"]
+    ART["corpus-dila<br/>ArtifactStore + bounded extract"]
+    PAR["parser<br/>LEGI / JADE / BOFiP + chunker"]
+    PIPE["pipeline<br/>content-addressed DAG + quarantine"]
+  end
+
+  subgraph Storage["Dual Storage (AppStore)"]
+    SQL["store-sqlite (dev)<br/>Schema v4 + FTS5 + BLOB vectors"]
+    PG["store-postgres (prod)<br/>Schema v4 + French GIN + pgvector HNSW"]
+  end
+
+  subgraph Intel["Graph, Retrieval & Safety"]
+    XREF["crossref<br/>lexer/AST + A-E cascade"]
+    EMB["embed-onnx<br/>BGE-M3 ONNX INT8 (local)"]
+    RET["retrieval<br/>query expand + RRF + authority + citations"]
+    DEC["decider<br/>RuleOnly + Jev text subset + sufficiency"]
+  end
+
+  subgraph Interfaces["Local Interfaces"]
+    HTTP["server<br/>Axum /api/v1 + 8-tab UI + RBAC"]
+    MCP["mcp<br/>stdio JSON-RPC 2.0 (7 tools)"]
+    CLI["cli<br/>frenchadmin binary"]
+  end
+
+  Sources --> ART --> PAR --> PIPE --> Storage
+  Storage --> XREF --> Storage
+  EMB --> Storage
+  Storage --> RET --> HTTP
+  DEC --> HTTP
+  Storage --> MCP
+  CLI --> PIPE & XREF & EMB & HTTP & MCP
+```
+
+### Workspace Crates (15)
+
+| Crate | Path | Responsibility |
+|---|---|---|
+| `frenchadmin-domain` | `crates/domain` | Canonical types (`Corpus`, `LegalDocument`, `LegalVersion`, `TextUnit`, `Chunk`, `SourceArtifact`), SHA-256 IDs, temporal interval logic (`select_as_of`, `applicability`). |
+| `frenchadmin-parser` | `crates/parser` | Authentic XML/HTML parsers for LEGI, JADE (ANA + body), and BOFiP (`document.xml` + `data.html`), `m0-chars-v1` and opt-in `m2-legal-chars-v1` legal-separator chunkers. |
+| `frenchadmin-corpus-dila` | `crates/corpus-dila` | Content-addressed `ArtifactStore`, bounded TAR/TAR.GZ/ZIP extraction (bomb protection, traversal checks, `stage_reader_buffered`), SHA-256 & MD5 verification. |
+| `frenchadmin-config` | `crates/config` | Strict TOML config (`deny_unknown_fields`), `dev`/`prod` validation, redacted display, canonical config digest, per-source `[sources.<name>]` policies. |
+| `frenchadmin-crossref` | `crates/crossref` | Backtracking-free, UTF-8-safe French legal lexer/AST, code alias table (CGI + annexes I–IV, LPF, CIBS, etc.), A–E cascade resolver, canonical relation taxonomy & `EvidenceKind`. |
+| `frenchadmin-retrieval` | `crates/retrieval` | `Embedder` port, `EmbeddingSpace`, dense/sparse math & LE codecs, French tax acronym expansion, weighted RRF (`k=60`), conditional BOFiP authority profile, strict `EvidenceSpan` validator, Recall/MRR/nDCG. |
+| `frenchadmin-decider` | `crates/decider` | Text-only Jev subset (`Choice`, `Score`, `Noul`), compile-time `PublicIngestDecisionRequest` seal, `RuleOnlyDecider`, calibration metrics (Brier, log loss, ECE, Wilson 95% bounds), 6-condition sufficiency checklist. |
+| `frenchadmin-embed-onnx` | `crates/embed-onnx` | Local-only BGE-M3 ONNX Runtime embedder (`ort = 2.0.0-rc.15`, `tokenizers = 0.23.2`), SHA-256 verification at load, 1024-dim dense + top-256 sparse weights, zero network calls. |
+| `frenchadmin-subset` | `crates/subset` | Deterministic seed-manifest builder (`frenchadmin.subset/v1`), BFS transitive closure with `closure_cuts`, hash-ranked distractors, strict verifier & diff tool. |
+| `frenchadmin-parity` | `crates/parity` | Python ↔ Rust differential capture comparator, narrow versioned `expected-changes.toml` register, promotion gate checking reviewer signatures. |
+| `frenchadmin-store-sqlite` | `crates/store-sqlite` | SQLite dev adapter (schema **v4**): canonical tables, FTS5 (`unicode61 remove_diacritics 2`), `chunk_vector` / `chunk_sparse_term`, recursive CTE graph, append-only `review_event` triggers, online backup/restore, batched `crossref_index`. |
+| `frenchadmin-store-postgres` | `crates/store-postgres` | PostgreSQL prod adapter on **`tokio-postgres 0.7.19`** (avoids `sqlx 0.9.1` ↔ `rusqlite 0.44` `libsqlite3-sys` workspace conflict): native `uuid`/`date`/`jsonb`, French `to_tsvector('french', ...)` + GIN, `vector(1024)` + HNSW `vector_cosine_ops`, `chunk_sparse_term`, recursive CTE graph, append-only trigger. |
+| `frenchadmin-pipeline` | `crates/pipeline` | Content-addressed ingest DAG, node lease/resume, staging generations, per-member quarantine. |
+| `frenchadmin-server` | `crates/server` | Axum HTTP `/api/v1` server, shared `AppStore` enum (`Sqlite` / `Postgres`), hybrid RRF search, optional RBAC (`reader`/`reviewer`/`admin`), Prometheus `/metrics`, zero-CDN 8-tab embedded UI, stdio MCP server. |
+| `frenchadmin-cli` | `crates/cli` | Unified `frenchadmin` binary exposing all runtime, ingest, embedding, graph, subset, parity, evaluation, and MCP commands. |
+
+---
+
+## Prerequisites & Installation
+
+### System Requirements
+
+- **Rust**: `1.94.0` (MSRV declared in `Cargo.toml`, edition `2024`) with `rustfmt` and `clippy`.
+- **SQLite (`dev` profile)**: bundled via `rusqlite` (no system `libsqlite3-dev` required).
+- **PostgreSQL 17/18 + `pgvector` (`prod` profile)**: e.g. `gzdaniel/postgres-for-rag:pg18-age-pgvector` (PG 18.4, `vector 0.8.2`) or `pgvector/pgvector:pg17` for CI.
+- **Disk space**:
+  - Small fixtures / daily delta pilot: `< 500 MB`.
+  - Local BGE-M3 ONNX INT8 model: `~560 MB` (`model_quantized.onnx` 543.6 MB + `tokenizer.json` 16.3 MB).
+  - Full historical DILA LEGI + JADE + BOFiP archives: plan **≥ 25–40 GB free** (compressed + artifact store + DB + indexes + backups).
+- **Optional**: `python3` (with `langchain_text_splitters`, `onnxruntime`, `tokenizers`) for differential parity captures; `docker` for local PostgreSQL + backup drills; `sqlite3` CLI for ad-hoc inspection.
+
+### Build from Source
+
+```bash
+cd /home/yawo/code/frenchadmin/rust
+
+# Debug build (fast iteration)
+cargo build -p frenchadmin-cli
+
+# Release build (recommended for ingest pilots & serving)
+cargo build --release -p frenchadmin-cli
+
+# Verify binary
+./target/release/frenchadmin --version
+```
+
+### Local BGE-M3 ONNX Model (Zero Runtime Downloads)
+
+FrenchAdmin **never** downloads ML models automatically at runtime. Point `--model-dir` at a pre-cached local directory containing `model_quantized.onnx` and `tokenizer.json`:
+
+```bash
+MODEL_DIR="$HOME/.cache/huggingface/hub/models--gpahal--bge-m3-onnx-int8/snapshots/2b34e84df040034d4b9eabb62383a87c18955822"
+
+# Verify SHA-256 digests offline (network_calls: 0)
+./target/release/frenchadmin models verify \
+  --model "$MODEL_DIR/model_quantized.onnx" \
+  --tokenizer "$MODEL_DIR/tokenizer.json" \
+  --expected-model-sha256 16de7ea1146ca427e14938ec3e9abfdcaff0e6ac76434cd693ac35d761250bcb \
+  --expected-tokenizer-sha256 249df0778f236f6ece390de0de746838ef25b9d6954b68c2ee71249e0a9d8fd4
+```
+
+If you need to fetch the model once on a connected workstation before moving it to an offline host:
+
+```bash
+hf download gpahal/bge-m3-onnx-int8 \
+  --revision 2b34e84df040034d4b9eabb62383a87c18955822 \
+  model_quantized.onnx tokenizer.json
+```
+
+---
+
+## Configuration Reference (`dev` vs `prod`)
+
+Configuration is strict TOML (`deny_unknown_fields`). Unknown keys fail validation immediately. Secrets (PostgreSQL password, bearer tokens) must be supplied through environment variables or secret managers — never committed in TOML.
+
+Validate or inspect any config:
+
+```bash
+frenchadmin config validate --file config/dev.toml
+frenchadmin config show --file config/prod.toml --json   # secrets redacted
+```
+
+### `dev` Profile (SQLite + FTS5)
+
+```toml
+# dev.toml
+[storage]
+profile = "dev"
+sqlite_path = "./state/frenchadmin.sqlite3"
+artifact_dir = "./state/artifacts"
+
+[ingest]
+require_checksum = false
+allow_partial_generation = true   # DILA LEGI deltas include non-article LEGISCTA/LEGITEXT XMLs
+worker_count = 2
+batch_size = 16
+retention_days = 30
+
+[privacy]
+bind = "127.0.0.1:8080"
+allow_remote = false
+require_auth_for_remote = true
+hosted_generation_enabled = false
+retain_user_queries = false
+
+[retrieval]
+default_max_hops = 1
+require_facts_date_for_applicability = true
+```
+
+### `prod` Profile (PostgreSQL 18 + pgvector)
+
+Production validation **enforces**:
+- `storage.postgres_url` must be set (and `storage.sqlite_path` must **not** be set).
+- `ingest.require_checksum = true` (every ingest must supply `--sha256`).
+- Every `[sources.<name>]` entry must pin `feed_manifest_sha256` if used in strict prod manifests.
+- Remote binding (`--allow-remote`) requires `privacy.auth_token_env` (or RBAC env vars) and `privacy.tls_terminated_by_proxy = true`.
+
+```toml
+# prod.toml
+[storage]
+profile = "prod"
+postgres_url = "postgres://frenchadmin:CHANGE_ME@127.0.0.1:5432/frenchadmin"
+artifact_dir = "/var/lib/frenchadmin/artifacts"
+
+[ingest]
+require_checksum = true
+allow_partial_generation = false
+worker_count = 4
+batch_size = 32
+retention_days = 90
+
+[network]
+allowed_hosts = ["echanges.dila.gouv.fr", "bofip.impots.gouv.fr"]
+allow_http = false
+timeout_seconds = 60
+bytes_per_second = 5242880
+max_download_bytes = 2147483648
+retries = 3
+retry_backoff_ms = 500
+
+[privacy]
+bind = "127.0.0.1:8080"
+allow_remote = false
+require_auth_for_remote = true
+hosted_generation_enabled = false
+retain_user_queries = false
+auth_token_env = "FRENCHADMIN_TOKEN_ADMIN"
+tls_terminated_by_proxy = true
+
+[retrieval]
+default_max_hops = 1
+require_facts_date_for_applicability = true
+```
+
+> Global CLI flags `--config` (`env: FRENCHADMIN_CONFIG`) and `--db` (`env: FRENCHADMIN_DB`) override defaults. Note that `dev` rejects `storage.postgres_url` and `prod` rejects `storage.sqlite_path`.
+
+---
+
+## Development Setup (SQLite `dev` Profile)
+
+End-to-end walkthrough using the 6 pinned golden fixtures (`fixtures/legi`, `fixtures/jade`, `fixtures/bofip`):
+
+```bash
+cd /home/yawo/code/frenchadmin/rust
+BIN=./target/release/frenchadmin
+MODEL_DIR="$HOME/.cache/huggingface/hub/models--gpahal--bge-m3-onnx-int8/snapshots/2b34e84df040034d4b9eabb62383a87c18955822"
+
+# 1. Initialize SQLite schema v4 and artifact directory
+$BIN init
+
+# 2. Ingest authentic LEGI & JADE XML fixtures
+$BIN ingest --corpus legi --file fixtures/legi/LEGIARTI000020194702.xml --license Etalab-2.0
+$BIN ingest --corpus legi --file fixtures/legi/LEGIARTI000006304057.xml --license Etalab-2.0
+$BIN ingest --corpus jade --file fixtures/jade/CETATEXT000054993130.xml --license Etalab-2.0
+$BIN ingest --corpus jade --file fixtures/jade/CETATEXT000054987858.xml --license Etalab-2.0
+
+# 3. Package & ingest BOFiP document pairs (document.xml + data.html)
+tar -czf /tmp/bofip-golden.tar.gz -C fixtures/bofip 3891-PGP 117-PGP
+$BIN ingest --corpus bofip --archive /tmp/bofip-golden.tar.gz --license Etalab-2.0
+rm -f /tmp/bofip-golden.tar.gz
+
+# 4. Extract official DILA/BOFiP links + prose mentions & populate relation_edge
+$BIN crossref-index
+
+# 5. Compute local BGE-M3 dense + sparse embeddings and activate the space
+$BIN embed --model-dir "$MODEL_DIR" --batch-size 16 --activate
+
+# 6. Inspect health, counts & temporal search
+$BIN status
+$BIN doctor
+$BIN search "taxe foncière" --facts-date 2025-06-01 --limit 5
+
+# 7. Build & verify a deterministic subset
+$BIN subset build --manifest subsets/tiny-golden.toml --out state/tiny-subset.json
+$BIN subset verify --path state/tiny-subset.json
+
+# 8. Serve HTTP API + embedded 8-tab UI with live hybrid RRF search
+$BIN serve --addr 127.0.0.1:8080 --model-dir "$MODEL_DIR"
+```
+
+Open <http://127.0.0.1:8080> in a browser. Omit `--model-dir` on `serve` to run in pure lexical FTS mode without loading ONNX Runtime (~560 MB RAM saved).
+
+### SQLite Online Backup & Restore
+
+```bash
+# Create verified online backup (prints SHA-256)
+$BIN db backup --to state/backup-2026-12-25.sqlite3 --json
+
+# Restore into a new file (requires expected SHA-256)
+$BIN db restore \
+  --from state/backup-2026-12-25.sqlite3 \
+  --to state/restored.sqlite3 \
+  --sha256 "<HEX_SHA256>"
+```
+
+---
+
+## Production Setup (PostgreSQL 18 + pgvector `prod` Profile)
+
+### 1. Start PostgreSQL 18 + pgvector
+
+```bash
+docker run -d --name frenchadmin-pg \
+  -e POSTGRES_USER=frenchadmin \
+  -e POSTGRES_PASSWORD="$PG_PASSWORD" \
+  -e POSTGRES_DB=frenchadmin \
+  -v frenchadmin_pgdata:/var/lib/postgresql/data \
+  -p 127.0.0.1:5432:5432 \
+  gzdaniel/postgres-for-rag:pg18-age-pgvector
+```
+
+Verify readiness:
+
+```bash
+docker exec frenchadmin-pg pg_isready -U frenchadmin -d frenchadmin
+```
+
+### 2. Initialize, Ingest (Checksum-Verified), Index & Embed
+
+```bash
+export FRENCHADMIN_CONFIG=/etc/frenchadmin/prod.toml
+BIN=./target/release/frenchadmin
+MODEL_DIR=/opt/models/bge-m3-onnx-int8
+
+# Create extensions (pgvector) & migrate schema v4
+$BIN init
+
+# Ingest archives with mandatory SHA-256 checksums
+LEGI_SHA="$(sha256sum LEGI_20261224-221423.tar.gz | awk '{print $1}')"
+$BIN ingest --corpus legi \
+  --archive LEGI_20261224-221423.tar.gz \
+  --source-url "https://echanges.dila.gouv.fr/OPENDATA/LEGI/LEGI_20261224-221423.tar.gz" \
+  --sha256 "$LEGI_SHA" \
+  --license "Etalab-2.0" \
+  --allow-partial
+
+# Cross-reference extraction + graph edges
+$BIN crossref-index
+
+# Local dense (1024-dim vector + HNSW) + sparse embedding
+$BIN embed --model-dir "$MODEL_DIR" --batch-size 16 --activate --json
+
+# Health & privacy posture check
+$BIN status
+$BIN doctor --json
+```
+
+### 3. Role-Based Auth (RBAC) & TLS 1.3 Reverse Proxy
+
+Set role-scoped bearer tokens in the environment before starting `serve`:
+
+```bash
+export FRENCHADMIN_TOKEN_READER="$(openssl rand -hex 32)"
+export FRENCHADMIN_TOKEN_REVIEWER="$(openssl rand -hex 32)"
+export FRENCHADMIN_TOKEN_ADMIN="$(openssl rand -hex 32)"
+
+$BIN serve --addr 127.0.0.1:8080 --model-dir "$MODEL_DIR"
+```
+
+| Role | Env Variable | Allowed Endpoints |
+|---|---|---|
+| `reader` | `FRENCHADMIN_TOKEN_READER` | `GET /healthz`, `GET /readyz`, `GET /api/v1/corpora`, `POST /api/v1/search`, `POST /api/v1/search/debug`, `POST /api/v1/chat`, `GET /api/v1/graph/neighborhood`, `GET /api/v1/documents/...`, `GET /api/v1/decisions/...`, `GET /api/v1/reviews` |
+| `reviewer` | `FRENCHADMIN_TOKEN_REVIEWER` | All `reader` permissions + `POST /api/v1/reviews/{item_id}` |
+| `admin` | `FRENCHADMIN_TOKEN_ADMIN` (or `privacy.auth_token_env`) | All `reviewer` permissions + `GET /metrics` |
+
+For remote access, pass `--allow-remote`, keep `privacy.tls_terminated_by_proxy = true`, and terminate TLS 1.3 at Caddy / nginx / Traefik forwarding to loopback. See [FRONTEND_DECISION.md](FRONTEND_DECISION.md) for full details and the legacy React SPA migration map.
+
+### 4. PostgreSQL Backup & Restore Drill
+
+```bash
+# Full dump -> fresh restore DB -> row-count & SHA-256 verification -> cleanup
+./scripts/pg_backup_drill.sh frenchadmin-pg frenchadmin frenchadmin
+
+# Or TOC check against an external PostgreSQL URL
+PG_URL="postgres://..." ./scripts/pg_backup_drill.sh
+```
+
+Note: `frenchadmin db backup`/`restore` are SQLite-only; on `prod` they intentionally direct operators to `pg_dump`/`pg_restore` via `scripts/pg_backup_drill.sh`.
+
+---
+
+## Data Strategy & Corpus Pipeline
+
+### Official Open-Data Sources
+
+All three corpora are published under **Etalab Open Licence 2.0**. Attribution obligations and provenance rules are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+| Corpus | Publisher | Feed URL | Format | Key Parsing Guarantee |
+|---|---|---|---|---|
+| **LEGI** | DILA | `https://echanges.dila.gouv.fr/OPENDATA/LEGI/` | `.tar.gz` XML (`LEGIARTI`, `LEGISCTA`, `LEGITEXT`) | Preserves `DATE_DEBUT`/`DATE_FIN` intervals (`2999-01-01` → `null` open-end), title hierarchy, normalized DILA `LIEN` metadata. |
+| **JADE** | DILA / Conseil d'État | `https://echanges.dila.gouv.fr/OPENDATA/JADE/` | `.tar.gz` XML (`CETATEXT`) | Extracts **both** `SOMMAIRE/ANA` abstracts and `BLOC_TEXTUEL/CONTENU` body without leaking `SCT`/`CITATION_JP`/`LIENS`. |
+| **BOFiP-Impôts** | DGFiP | `https://bofip.impots.gouv.fr/opendata/flux/<N>` | `.tgz` pairs (`document.xml` + `data.html`) | Preserves `dc:relation` entries, handles CDATA titles, extracts clean HTML body text while stripping `<script>`/`<style>`/`<head>`/etc. |
+
+### Artifact Retention & Archive Extraction
+
+- Raw source bytes are stored verbatim under `<artifact_dir>/sha256/<hh>/<rest>`.
+- Top-level source archives and single files are `fsync`'d (`stage_reader`).
+- Extracted archive members use `stage_reader_buffered` (no per-member `fsync`, avoiding the ext4 ~16 files/sec bottleneck discovered during the pilot), while still enforcing `persist_noclobber` atomicity, compression-ratio limits, path-traversal rejection, symlink rejection, duplicate-path rejection, and nesting depth caps (max 4).
+- Generation promotion is atomic in SQLite; non-article XMLs (`LEGISCTA`, `LEGITEXT`) are recorded in `quarantine_member` (`MISSING_FIELD | required source field is missing: META_COMMUN/ID`) so `--allow-partial` accepts the delta without silently dropping anything.
+
+### Temporal Model
+
+Every `document_version` stores a strict `CHECK`-validated `validity_state`:
+- `bounded`: `valid_from IS NOT NULL AND valid_to IS NOT NULL AND valid_to > valid_from` (half-open `[valid_from, valid_to)`)
+- `open_start`: `valid_from IS NULL AND valid_to IS NOT NULL`
+- `open_end`: `valid_from IS NOT NULL AND valid_to IS NULL`
+- `unbounded`: both `NULL` (explicitly always applicable)
+- `unknown`: both `NULL` (never treated as safely applicable when `facts_date` is set!)
+
+### Deterministic Subset Strategy (`crates/subset`)
+
+For fast iteration, testing, and CI without storing full multi-GB historical dumps, use seed-manifest subsets (`frenchadmin.subset/v1`):
+
+```bash
+# Build a deterministic subset via BFS closure with recorded closure_cuts
+frenchadmin subset build --manifest subsets/tiny-golden.toml --out state/tiny.json
+
+# Verify closure invariants, ordering, and output fingerprint
+frenchadmin subset verify --path state/tiny.json
+
+# Diff two subset builds
+frenchadmin subset diff --left state/tiny-a.json --right state/tiny-b.json
+```
+
+See [03-subset.md](03-subset.md) and [subsets/tiny-golden.toml](subsets/tiny-golden.toml).
+
+---
+
+## Cross-Reference Engine & Relation Graph
+
+`frenchadmin-crossref` replaces fragile regex extraction with a **backtracking-free, UTF-8-safe French legal lexer/AST**:
+
+- Recognizes explicit citations (`art.`, `article`, `L./R./D./A.`, suffixes `bis`/`ter`/`quater`), enumerations (`articles 201 et 202`), bounded ranges (`150 U à 150 UC`), relative discourse anchors (`le même article`, `au premier alinéa`, `ci-dessus`), and external EU law (`directive 2006/112/CE`, regulations, treaties, tax treaties).
+- Exact byte-prefix code alias table covering CGI, CGI annexes I–IV, LPF, CIBS, Civil, Commerce, Travail, Pénal, Education, CJA, CSS, Douanes, CMF, Urbanisme, CCH, CGCT.
+- **Cascade A–E resolution** with explicit `ScoreKind` (`RuleExact`, `RuleScoped`, `ModelProbability`, `UncalibratedScore`):
+  - **A** (`A_exact_scoped`): exact scoped match in catalog (`0.99` explicit code, `0.96` temporal unique).
+  - **B** (`B_loose_exact`): loose normalized exact match (`0.92` / `0.85`).
+  - **C** (`C_family_prior`): tax-core family prior (`{CGI, LPF, CIBS}`), rejects generic `\d{1,2}(?: BIS|TER)?` (`0.84`).
+  - **D** (`D_fuzzy_scoped`): scoped Levenshtein fuzzy match (min 96.0, top-2 delta ≥ 2.0 or single ≥ 99.0; base `0.78`).
+  - **E** (`E_semantic_scoped`): optional semantic provider hook (disabled by default; base `0.65`).
+- Canonical relation taxonomy: `CITES`, `REFERS_TO`, `MODIFIES`, `REPEALS`, `CODIFIES`, `CONCORDS_WITH`, `COMMENTS`, `APPLIES`, `INTERPRETS`, `ANNULS`, `CONFIRMS`, `REVERSES`, `REQUIRES` — separated by `EvidenceKind` (`source_metadata`, `extracted_mention`, `reviewed`).
+- Ambiguous mentions are enqueued directly into `review_item` for human adjudication (append-only `review_event`).
+- `crossref-index` batches writes inside cached-statement SQLite transactions and reports per-route counts (`route_counts`).
+
+Quick CLI tests:
+
+```bash
+frenchadmin crossref --text "Articles 150 U à 150 UC du CGI et directive 2006/112/CE."
+frenchadmin graph --seeds LEGIARTI000006420299 --depth 2 --facts-date 2025-06-01
+```
+
+---
+
+## Embeddings & Hybrid Retrieval Strategy
+
+### Local BGE-M3 ONNX INT8 (`crates/embed-onnx`)
+
+- Model: `gpahal/bge-m3-onnx-int8` (revision `2b34e84df040034d4b9eabb62383a87c18955822`), run locally via `ort = 2.0.0-rc.15` and `tokenizers = 0.23.2` (note: `tokenizers 1.0.1` has a broken `regex` feature referencing unpublished `fancy-regex ^0.19`).
+- Produces both:
+  - **Dense**: L2-normalized `1024`-dim `f32` vector (`embedding_le` BLOB in SQLite; `vector(1024)` + HNSW `vector_cosine_ops` in PostgreSQL).
+  - **Sparse**: top-`256` positive token weights (special tokens `0, 1, 2` excluded) stored in `chunk_sparse_term`.
+- **Verified INT8 cross-runtime finding**: Python `tokenizers` vs Rust `tokenizers` have **100% exact token-ID match**. Dense cosine between Rust `ort 2.0.0-rc.15` and Python `onnxruntime 1.26.0` measures **`0.9846`** (Python `opt=ALL` vs `opt=DISABLE` alone produces `0.9862` due to dynamic INT8 quantization fusion). This is why `embedding_space` strictly pins `runtime`, `runtime_version`, `model_sha256`, and `tokenizer_sha256`. Supply FP32/FP16 ONNX weights only if `< 1e-4` cross-runtime cosine parity is required.
+- **Resumability**: `frenchadmin embed` selects only unembedded chunks for `space_id`, writes dense + sparse inside batch transactions, and only transitions `state` to `active` when `--activate` is passed and zero unembedded chunks remain (retiring the previous active space atomically).
+
+### Hybrid Retrieval Pipeline (`POST /api/v1/search` & `/api/v1/search/debug`)
+
+1. **Query normalization & tax acronym expansion** (`crates/retrieval/src/query.rs`): expands whole-word French tax acronyms (CGI, LPF, CIBS, IR, IS, TVA, IFI, TFPB, TFNB, CFE, CVAE, BIC, BNC, BA, PFU, CSG, CRDS, CIR, BOFiP) while preserving original tokens.
+2. **Filtered-first candidate retrieval** (temporal `facts_date` filter applied *before* top-`k` truncation):
+   - Lexical FTS: SQLite FTS5 BM25 (`dev`) or PostgreSQL `to_tsvector('french', ...)` `ts_rank_cd` (`prod`).
+   - Dense KNN: exact cosine (`dev`) or pgvector HNSW (`prod`), scoped strictly to the active `embedding_space`.
+   - Sparse dot product over `chunk_sparse_term`, scoped strictly to the active `embedding_space`.
+3. **Weighted Reciprocal Rank Fusion** (`k = 60`, `w_lexical = 1.0`, `w_dense = 1.0`, `w_sparse = 0.5`), preserving every input rank and raw score in `ScoreBreakdown`.
+4. **Authority profiles** (`crates/retrieval/src/authority.rs`): distinguishes primary legislation (LEGI), conditional administrative doctrine (BOFiP — never unconditionally binding; LPF L. 80 A note), and CE/CAA/TA jurisprudence (JADE).
+5. **Citation integrity** (`crates/retrieval/src/citation.rs`): half-open UTF-8 byte spans validated against immutable `display_text` and unit SHA-256 digests.
+6. **Graceful fallback**: if no active space exists or the server started without `--model-dir`, `/api/v1/search` cleanly runs in `lexical_fts` mode and reports `retrieval_mode: "lexical_fts"` with diagnostics in `warnings`.
+
+---
+
+## Decider Framework, Safety & Answer Contract
+
+- **No prose hallucination by default**: `POST /api/v1/chat` returns `mode: "evidence_pack_no_generator"`, `remote_synthesis_allowed: false`, validated source spans, and a mandatory 6-condition `EvidenceSufficiencyChecklist` (including `MISSING_FACTS_DATE` refusal when `facts_date` is omitted).
+- **Text-only Jev subset**: `crates/decider` supports `Choice`, `Score`, and `Noul` only (explicitly rejects `Box` and non-finite/invalid probabilities). Hosted adapters accept only `PublicIngestDecisionRequest`.
+- **Promotion gate CLI**: before enabling any local Jev-compatible model, evaluate a **human-adjudicated** held-out French legal JSONL file (`{"probability": 0.994, "correct": true}` per line; see [eval/README.md](eval/README.md)):
+
+```bash
+frenchadmin eval decider \
+  --samples eval/decider-labels.jsonl \
+  --threshold 0.95 \
+  --out state/decider-gate-report.json
+```
+
+Exits `0` only if `precision >= 0.99`, one-sided 95% Wilson LCB `>= 0.97`, and 10-bin `ECE <= 0.05`.
+
+---
+
+## HTTP API (`/api/v1`), Embedded UI & MCP Server
+
+### HTTP Endpoints
+
+| Method & Path | Role | Description |
+|---|---|---|
+| `GET /` | public / `reader` | Embedded zero-CDN, keyboard-accessible 8-tab local UI (Search, Debug, Evidence-Pack Chat, Graph, Reader, Review Queue, Decisions, Corpus & Metrics). |
+| `GET /healthz`, `GET /readyz` | public / `reader` | Liveness/readiness including backend name, schema version, integrity, fingerprint. |
+| `GET /api/v1/corpora` | `reader` | Per-corpus document/version/unit/chunk/artifact counts. |
+| `POST /api/v1/search` | `reader` | Hybrid RRF or lexical search with `facts_date`, `retrieval_mode`, `embedding_space_id`, and exact byte citations. |
+| `POST /api/v1/search/debug` | `reader` | Full `ScoreBreakdown` (lexical/dense/sparse ranks & scores, `fused_rrf`), `normalized_query`, `authority`, `warnings`, `query_retained: false`. |
+| `POST /api/v1/chat` | `reader` | Local evidence-pack response + 6-condition sufficiency checklist + refusal codes. |
+| `GET /api/v1/graph/neighborhood` | `reader` | Recursive CTE expansion (`entity_ids`, `max_depth` 1–4, `max_rows` 1–500, `relation_types`, `evidence_kind`, `facts_date`). |
+| `GET /api/v1/documents/{corpus}/{source_id}` | `reader` | Full canonical document, versions, units, chunks, provenance, optional `facts_date` temporal selection. |
+| `GET /api/v1/documents/{corpus}/{source_id}/versions` | `reader` | Version timeline. |
+| `GET /api/v1/reviews` | `reader` | List human review queue items (`state`, `limit`). |
+| `POST /api/v1/reviews/{item_id}` | `reviewer` | Append immutable `review_event` (supports `Idempotency-Key` header). |
+| `GET /api/v1/decisions/{id}` | `reader` | Inspect stored `public_ingest` decision record. |
+| `GET /metrics` | `admin` | Prometheus text exposition format metrics. |
+| `POST /api/synthesize`, `POST /api/v1/synthesize` | — | **Permanently disabled** (`410 Gone`, `REMOTE_SYNTHESIS_DISABLED`). |
+
+### Stdio MCP Server (JSON-RPC 2.0)
+
+Run against either SQLite (`dev`) or PostgreSQL (`prod`):
+
+```bash
+frenchadmin mcp
+```
+
+Exposes 7 typed tools: `search_legal_sources`, `get_document`, `get_document_versions`, `get_graph_neighborhood`, `get_corpus_status`, `list_review_items`, `submit_review`.
+
+### Legacy React SPA (`../web/frontend/`)
+
+Left unmodified so the Python app continues to run in parallel. See [FRONTEND_DECISION.md](FRONTEND_DECISION.md) for the exact `/api/*` → `/api/v1/*` migration table and `SettingsModal.tsx` cleanup plan.
+
+---
+
+## CLI Reference
+
+| Command | Purpose |
+|---|---|
+| `frenchadmin init` | Create/migrate schema v4 (SQLite or PostgreSQL) and artifact directory. |
+| `frenchadmin db migrate \| check \| backup \| restore` | Schema management, health checks, and verified online SQLite backup/restore. |
+| `frenchadmin config validate \| show` | Validate TOML config or print effective redacted config (TOML/JSON). |
+| `frenchadmin ingest --corpus <legi\|jade\|bofip> (--file \| --archive) ...` | Ingest single file or bounded archive with SHA-256/MD5 provenance and quarantine. |
+| `frenchadmin crossref --text "<TEXT>"` | Run the French legal lexer/AST on an ad-hoc text string. |
+| `frenchadmin crossref-index` | Build LEGI catalog, emit official DILA/BOFiP edges, resolve prose mentions (A–E), enqueue ambiguous review items. |
+| `frenchadmin graph --seeds <IDS> --depth <1..4> [--facts-date YYYY-MM-DD]` | Traverse relation graph neighborhoods. |
+| `frenchadmin models verify --model <FILE> --tokenizer <FILE> [...]` | Offline SHA-256 verification of local ONNX model assets. |
+| `frenchadmin embed [--model-dir <DIR>] [--batch-size N] [--max-chunks N] [--activate] [--json]` | Resumable local dense + sparse embedding into an isolated `embedding_space`. |
+| `frenchadmin search "<QUERY>" [--limit N] [--facts-date YYYY-MM-DD] [--json]` | Search the local index. |
+| `frenchadmin serve [--addr HOST:PORT] [--allow-remote] [--model-dir <DIR>] [--space-id ID]` | Start HTTP `/api/v1` API, embedded UI, and Prometheus `/metrics`. |
+| `frenchadmin mcp` | Run local stdio MCP JSON-RPC 2.0 server. |
+| `frenchadmin subset build \| verify \| diff` | Build, strictly verify, or diff deterministic corpus subsets. |
+| `frenchadmin eval capture \| parity \| decider` | Capture Rust parity output, diff Python vs Rust captures, or evaluate decider JSONL labels against v1 floors. |
+| `frenchadmin status [--json]` / `frenchadmin doctor [--json]` | Inspect DB counts, fingerprint, schema version, quarantine, FTS, and privacy posture. |
+
+---
+
+## Testing, Parity Harness & CI
+
+### Full Test Suite
+
+```bash
+# Format, clippy (all targets, warnings denied), and all workspace tests (minus local ONNX model test)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --exclude frenchadmin-embed-onnx
+
+# Live BGE-M3 ONNX INT8 golden parity test (requires cached model)
+cargo test -p frenchadmin-embed-onnx --test golden_parity
+
+# Live PostgreSQL + pgvector conformance test
+FRENCHADMIN_TEST_PG_URL="postgres://frenchadmin:frenchadmin@127.0.0.1:5432/frenchadmin" \
+  cargo test -p frenchadmin-store-postgres --test conformance
+```
+
+### Python ↔ Rust Parser Parity Gate
+
+System `python3` (with `langchain_text_splitters`) runs the Python oracle against the 6 pinned golden fixtures:
+
+```bash
+python3 parity/python_capture.py --manifest parity/manifest.toml --out state/py-capture.json
+./target/release/frenchadmin eval capture --manifest parity/manifest.toml --out state/rs-capture.json
+./target/release/frenchadmin eval parity \
+  --manifest parity/manifest.toml \
+  --python-run state/py-capture.json \
+  --rust-run state/rs-capture.json \
+  --out state/parity-report.json
+```
+
+All 11 narrow intentional differences in [parity/expected-changes.toml](parity/expected-changes.toml) (e.g., SHA-256 chunk identity, JADE body loss fix, BOFiP HTML/relation fixes) are human-signed. Last verified result: `302 checks · exact=156 · expected_change=90 · regression=0 · uncomparable=0 · missing_input=56 · unclassified=0 · gate: passed=true promotion_ready=true`.
+
+### GitHub Actions CI
+
+[rust-ci.yml](../.github/workflows/rust-ci.yml) runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, workspace tests, live `pgvector/pgvector:pg17` conformance test, and CLI build on every PR/push touching `rust/`.
+
+---
+
+## Verified Pilot Benchmarks
+
+Measured 2026-12-25 in `--release` mode against live official open-data deltas (full logs in [CUTOVER_PLAN.md](CUTOVER_PLAN.md)):
+
+| Workload | Source / Size | Result | Wall Time | Peak RSS |
+|---|---|---|---|---|
+| **LEGI ingest** | `LEGI_20261224-221423.tar.gz` (7.0 MB, 15,309 entries / 6,440 XMLs) | 3,975 articles, 6,431 chunks, 2,465 non-article `LEGISCTA`/`LEGITEXT` quarantined, **0 article failures** | **60.93 s** (65.2 docs/s, 105.5 chunks/s) | 552 MB |
+| **JADE ingest** | `JADE_20261224-221423.tar.gz` (249 KB) | 71 decisions, 496 chunks, **0 failures** | **5.63 s** (12.6 docs/s) | 24.6 MB |
+| **BOFiP ingest** | `bofip_flux_live_20261203_20261209.tgz` (23.5 KB) | 2 document pairs, 20 chunks, **0 failures** | **1.33 s** | 18.5 MB |
+| **`crossref-index`** (batched TX) | 4,048 docs / 3,951 LEGI catalog entries | 127,431 metadata edges, 25,656 mentions (4,489 resolved: `A=3490`, `B=33`, `C=24`, `rel=871`, `range=71`; 899 ambiguous; 1,202 external), 4,545 mention edges | **44.91 s** | 340 MB |
+| **Storage footprint** | Above 3-corpus pilot | SQLite DB `205 MB` · Artifact store `89 MB` · Total `305 MB` | — | — |
+| **PG 18.4 backup drill** | `scripts/pg_backup_drill.sh` | Dump `214,647 B`, identical restore counts (`docs=7,vers=7,units=8,chunks=34,vecs=14,edges=22,mentions=92`) | — | — |
+
+> For context, the historical Python baseline (`../data/perf_reports/process_legi_legi_20260428_185600.json`) ran at `1.19 docs/s` (including embedding + graph upsert).
+
+---
+
+## Operations, Backup, Rollback & Troubleshooting
+
+- **`ingest.require_checksum: production requires source SHA-256 checksums`**: expected in `prod`. Pass `--sha256 "$(sha256sum file | awk '{print $1}')"`.
+- **Archive fails due to quarantined members**: DILA LEGI deltas contain `LEGISCTA`/`LEGITEXT` XMLs without `META_COMMUN/ID`. Pass `--allow-partial` (or set `ingest.allow_partial_generation = true` in `dev`). Inspect failures with `sqlite3 state/frenchadmin.sqlite3 "SELECT error_code, COUNT(*) FROM quarantine_member GROUP BY 1;"`.
+- **Hybrid search falls back to `lexical_fts`**: check `warnings` in `POST /api/v1/search/debug`. Common causes: no space is marked `active` (re-run `frenchadmin embed --activate`), server started without `--model-dir`, or `--space-id` does not match the active space in DB.
+- **Schema version mismatch**: run `frenchadmin db migrate` (or `frenchadmin init` for a fresh DB).
+- **PostgreSQL rollback**: restore the verified `pg_dump -Fc` backup created before cutover via `pg_restore`, or switch traffic back to the untouched Python service (`../`).
+- **Large historical LEGI dump**: ensure ≥ 25–40 GB free disk space before ingesting the full DILA archive (compressed archive + content-addressed artifacts + canonical DB + HNSW index + backup).
+
+---
+
+## Documentation & Spec Index
+
+### Project & Cutover Docs
+- [CUTOVER_PLAN.md](CUTOVER_PLAN.md) — 7-step cutover tracker, verified metrics & remaining human/disk-gated items
+- [FRONTEND_DECISION.md](FRONTEND_DECISION.md) — Embedded UI vs legacy React SPA decision, RBAC & TLS 1.3 requirements
+- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — Apache-2.0, Etalab Open Licence 2.0 attribution & model/crate licenses
+- [eval/README.md](eval/README.md) — Decider held-out JSONL schema, v1 promotion floors & FP32/INT8 note
+- [coding-sessions/M0.md](coding-sessions/M0.md), [M2.md](coding-sessions/M2.md), [M3-M6.md](coding-sessions/M3-M6.md) — Milestone implementation logs
+
+### Architecture & Module Specifications
+1. [Executive summary](EXECUTIVE-SUMMARY.md)
+2. [Phase 0 — Code audit](00-audit.md)
+3. [Phase 1 — Corpus and domain model](01-domain.md)
+4. [Phase 2 — Architecture](02-architecture.md)
+5. [Phase 3 — Subset strategy](03-subset.md)
+6. [Phase 4 — Detailed module specs](04-specs/README.md) (`ingestion`, `corpus-storage`, `parser-chunker`, `cross-reference`, `embedding-index`, `decider`, `decision-points`, `parity-evaluation`, `api-mcp`)
+7. [Phase 5 — Retrieval and chat](05-retrieval.md)
+8. [Phase 6 — Frontend and interfaces](06-frontend.md)
+9. [Phase 7 — Quality, operations, delivery](07-ops.md)
+10. [Phase 8 — Roadmap](08-roadmap.md)

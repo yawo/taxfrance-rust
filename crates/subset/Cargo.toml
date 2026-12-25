@@ -1,0 +1,15 @@
+[package]
+name = "frenchadmin-subset"
+description = "Deterministic seed-manifest subset builder, transitive closure, verifier and diff tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+frenchadmin-domain = { path = "../domain" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true

@@ -1,0 +1,1817 @@
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use chrono::{DateTime, NaiveDate, Utc};
+use clap::{ArgGroup, Parser, Subcommand};
+use frenchadmin_config::{AppConfig, Profile};
+use frenchadmin_corpus_dila::ArtifactStore;
+use frenchadmin_domain::{Corpus, Sha256Digest};
+use frenchadmin_parser::ChunkSpec;
+use frenchadmin_pipeline::{
+    ArchiveIngestReport, IngestReport, IngestRequest, IngestService, IngestSettings,
+};
+use frenchadmin_server::store::AppStore;
+use frenchadmin_store_postgres::PostgresStore;
+use frenchadmin_store_sqlite::{BackupReport, SqliteStore, restore_database};
+use serde_json::json;
+
+const DEFAULT_DB: &str = "./state/frenchadmin.sqlite3";
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "frenchadmin",
+    version,
+    about = "Local French legal corpus runtime (Rust M1 canonical corpus and safety)"
+)]
+struct Cli {
+    /// Optional TOML configuration file.
+    #[arg(long, global = true, env = "FRENCHADMIN_CONFIG")]
+    config: Option<PathBuf>,
+
+    /// SQLite database path (overrides configuration).
+    #[arg(long, global = true, env = "FRENCHADMIN_DB")]
+    db: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Create or migrate the SQLite schema.
+    Init,
+    /// Ingest one source member or a TAR.GZ archive into the canonical store.
+    Ingest(IngestArgs),
+    /// Show database and corpus counts.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search the local lexical index.
+    Search(SearchArgs),
+    /// Serve the local HTTP API and source inspector.
+    Serve(ServeArgs),
+    /// Check schema, integrity, FTS and privacy posture.
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate or display configuration.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
+    /// Database maintenance commands.
+    Db {
+        #[command(subcommand)]
+        command: DbCommand,
+    },
+    /// Parser/chunker parity evaluation commands.
+    Eval {
+        #[command(subcommand)]
+        command: EvalCommand,
+    },
+    /// Run the local stdio MCP server (JSON-RPC 2.0).
+    Mcp,
+    /// Extract cross-reference mentions from a French legal text string or file.
+    Crossref {
+        /// Text to scan for legal references.
+        #[arg(long)]
+        text: String,
+    },
+    /// Inspect multi-hop relation graph neighborhoods.
+    Graph {
+        /// Comma-separated seed entity IDs.
+        #[arg(long)]
+        seeds: String,
+        /// Maximum traversal depth (1..=4).
+        #[arg(long, default_value_t = 1)]
+        depth: u32,
+        /// Optional facts date filter (YYYY-MM-DD).
+        #[arg(long)]
+        facts_date: Option<String>,
+    },
+    /// Extract and index official DILA/BOFiP links and prose cross-references into the store.
+    CrossrefIndex,
+    /// Deterministic seed-manifest subset builder, verifier and diff commands.
+    Subset {
+        #[command(subcommand)]
+        command: SubsetCommand,
+    },
+    /// Local embedding model verification commands.
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+    /// Compute dense + sparse embeddings for unembedded chunks using a local ONNX model.
+    Embed(EmbedArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct EmbedArgs {
+    /// Directory containing `model_quantized.onnx` and `tokenizer.json`.
+    #[arg(long)]
+    model_dir: Option<PathBuf>,
+    /// Explicit path to ONNX model file (overrides --model-dir).
+    #[arg(long)]
+    model: Option<PathBuf>,
+    /// Explicit path to tokenizer.json file (overrides --model-dir).
+    #[arg(long)]
+    tokenizer: Option<PathBuf>,
+    /// Embedding space identifier.
+    #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
+    space_id: String,
+    /// Model name recorded in embedding_space metadata.
+    #[arg(long, default_value = "gpahal/bge-m3-onnx-int8")]
+    model_name: String,
+    /// Model revision recorded in embedding_space metadata.
+    #[arg(long, default_value = "2b34e84df040034d4b9eabb62383a87c18955822")]
+    model_revision: String,
+    /// Optional pinned SHA-256 of the ONNX model file.
+    #[arg(long)]
+    expected_model_sha256: Option<String>,
+    /// Optional pinned SHA-256 of tokenizer.json.
+    #[arg(long)]
+    expected_tokenizer_sha256: Option<String>,
+    /// Number of chunks to embed per batch transaction.
+    #[arg(long, default_value_t = 16)]
+    batch_size: usize,
+    /// Optional cap on chunks embedded in this run.
+    #[arg(long)]
+    max_chunks: Option<usize>,
+    /// Mark the embedding space as `active` once all chunks are embedded.
+    #[arg(long)]
+    activate: bool,
+    /// Print JSON summary.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum SubsetCommand {
+    /// Build a deterministic subset JSON artifact from a manifest against the local DB.
+    Build {
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify a built subset artifact strictly.
+    Verify {
+        #[arg(long)]
+        path: PathBuf,
+    },
+    /// Diff two built subset artifacts.
+    Diff {
+        #[arg(long)]
+        left: PathBuf,
+        #[arg(long)]
+        right: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ModelsCommand {
+    /// Verify SHA-256 digests of local model and tokenizer files (no network calls).
+    Verify {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        tokenizer: PathBuf,
+        #[arg(long)]
+        expected_model_sha256: Option<String>,
+        #[arg(long)]
+        expected_tokenizer_sha256: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum EvalCommand {
+    /// Parse a pinned manifest with the Rust adapters and write a capture.
+    Capture {
+        /// Parity manifest TOML.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Capture JSON destination.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Compare Python and Rust captures and write a classified parity report.
+    Parity {
+        /// Parity manifest TOML.
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Python differential capture JSON.
+        #[arg(long)]
+        python_run: PathBuf,
+        /// Rust capture JSON (from `eval capture`).
+        #[arg(long)]
+        rust_run: PathBuf,
+        /// Report JSON destination.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Evaluate a held-out labelled decider JSONL dataset against provisional v1 floors.
+    Decider {
+        /// JSONL file with `{"probability": 0.99, "correct": true}` per line.
+        #[arg(long)]
+        samples: PathBuf,
+        /// Acceptance threshold in [0, 1].
+        #[arg(long, default_value_t = 0.95)]
+        threshold: f64,
+        /// Report JSON destination.
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Parse and validate a TOML configuration file.
+    Validate {
+        /// Configuration file; defaults to the global --config path or defaults.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Print the effective configuration as TOML or JSON.
+    Show {
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[command(group(
+    ArgGroup::new("source")
+        .required(true)
+        .multiple(false)
+        .args(["file", "archive"])
+))]
+struct IngestArgs {
+    /// Corpus adapter to use.
+    #[arg(long, default_value = "legi", value_parser = parse_corpus)]
+    corpus: Corpus,
+    /// Source member to ingest.
+    #[arg(long, value_name = "FILE")]
+    file: Option<PathBuf>,
+    /// Gzip-compressed TAR archive to extract and ingest.
+    #[arg(long, value_name = "ARCHIVE")]
+    archive: Option<PathBuf>,
+    /// Source URL to record as provenance.
+    #[arg(long)]
+    source_url: Option<String>,
+    /// License identifier to record with the source artifact.
+    #[arg(long, default_value = "NOASSERTION")]
+    license: String,
+    /// Stable source key; defaults to the file name.
+    #[arg(long)]
+    source_key: Option<String>,
+    /// Named source policy under `[sources.<name>]`; when omitted, a policy
+    /// matching the source key or corpus is used if present.
+    #[arg(long, value_name = "NAME")]
+    source_name: Option<String>,
+    /// Expected SHA-256 of the source file (hex, optionally prefixed sha256:).
+    #[arg(long)]
+    sha256: Option<String>,
+    /// Expected published MD5 of the source file (hex, optionally prefixed md5:).
+    #[arg(long)]
+    md5: Option<String>,
+    /// Source publication timestamp in RFC 3339 format.
+    #[arg(long)]
+    published_at: Option<String>,
+    /// Accept an archive that contains quarantined member failures.
+    #[arg(long)]
+    allow_partial: bool,
+    /// Reclaim a running node after a forced stop.
+    #[arg(long)]
+    resume: bool,
+    /// Print the full machine-readable report.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct SearchArgs {
+    /// Search terms.
+    query: String,
+    /// Maximum number of hits.
+    #[arg(long, default_value_t = 10)]
+    limit: usize,
+    /// Facts date for strict applicability filtering (YYYY-MM-DD).
+    #[arg(long)]
+    facts_date: Option<String>,
+    /// Print machine-readable hits.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct ServeArgs {
+    /// Bind address; defaults to configuration or 127.0.0.1:8080.
+    #[arg(long)]
+    addr: Option<SocketAddr>,
+    /// Permit a non-loopback bind. Disabled by default for privacy.
+    #[arg(long)]
+    allow_remote: bool,
+    /// Optional directory containing `model_quantized.onnx` and `tokenizer.json` to enable hybrid RRF search.
+    #[arg(long)]
+    model_dir: Option<PathBuf>,
+    /// Optional explicit path to ONNX model file.
+    #[arg(long)]
+    model: Option<PathBuf>,
+    /// Optional explicit path to tokenizer.json file.
+    #[arg(long)]
+    tokenizer: Option<PathBuf>,
+    /// Embedding space ID matching the active space in the database.
+    #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
+    space_id: String,
+}
+
+#[derive(Debug, Subcommand)]
+enum DbCommand {
+    /// Create or migrate the schema.
+    Migrate,
+    /// Check schema and integrity.
+    Check {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write a verified online SQLite backup.
+    Backup {
+        /// Destination database file.
+        #[arg(long, value_name = "FILE")]
+        to: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore a verified backup into a new database file.
+    Restore {
+        /// Backup file to restore.
+        #[arg(long, value_name = "FILE")]
+        from: PathBuf,
+        /// Destination database file.
+        #[arg(long, value_name = "FILE")]
+        to: PathBuf,
+        /// Required expected SHA-256 of the backup file.
+        #[arg(long)]
+        sha256: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .compact()
+        .init();
+
+    if let Err(error) = run().await {
+        eprintln!("error: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
+    let cli = Cli::parse();
+
+    if let Command::Config { command } = &cli.command {
+        let path = match command {
+            ConfigCommand::Validate { file } | ConfigCommand::Show { file, .. } => {
+                file.clone().or_else(|| cli.config.clone())
+            }
+        };
+        let config = match &path {
+            Some(path) => AppConfig::load(path)
+                .with_context(|| format!("validating configuration {}", path.display()))?,
+            None => {
+                let config = AppConfig::default();
+                config
+                    .validate()
+                    .context("validating default configuration")?;
+                config
+            }
+        };
+        match command {
+            ConfigCommand::Validate { .. } => {
+                let source = path
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "defaults".to_owned());
+                println!(
+                    "configuration valid: {source} · digest {}",
+                    config.digest()?.to_hex()
+                );
+            }
+            ConfigCommand::Show { json: true, .. } => {
+                println!("{}", serde_json::to_string_pretty(&config.redacted())?);
+            }
+            ConfigCommand::Show { json: false, .. } => {
+                print!("{}", config.redacted().to_toml()?);
+            }
+        }
+        return Ok(());
+    }
+
+    if let Command::Eval { command } = &cli.command {
+        match command {
+            EvalCommand::Capture { manifest, out } => {
+                let capture =
+                    frenchadmin_parity::run_capture(manifest, out).with_context(|| {
+                        format!("capturing Rust parity data for {}", manifest.display())
+                    })?;
+                println!(
+                    "parity capture: {} document(s) · snapshot {} · chunker {} -> {}",
+                    capture.documents.len(),
+                    capture.source_snapshot,
+                    capture.chunker_version,
+                    out.display()
+                );
+            }
+            EvalCommand::Parity {
+                manifest,
+                python_run,
+                rust_run,
+                out,
+            } => {
+                let report = frenchadmin_parity::run_parity(manifest, python_run, rust_run, out)
+                    .with_context(|| {
+                        format!("comparing parity captures for {}", manifest.display())
+                    })?;
+                println!("{}", frenchadmin_parity::render_summary(&report));
+                if !report.gate.passed {
+                    bail!(
+                        "parity gate failed with {} failure(s); see {}",
+                        report.gate.failures.len(),
+                        out.display()
+                    );
+                }
+                if !report.gate.promotion_ready {
+                    eprintln!(
+                        "promotion is not ready: see {} for unsigned expected changes or uncomparable inputs",
+                        out.display()
+                    );
+                }
+            }
+            EvalCommand::Decider {
+                samples,
+                threshold,
+                out,
+            } => {
+                let raw = std::fs::read_to_string(samples)
+                    .with_context(|| format!("reading decider labels {}", samples.display()))?;
+                let mut parsed: Vec<frenchadmin_decider::TaskEvalSample> = Vec::new();
+                for (lineno, line) in raw.lines().enumerate() {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let sample: frenchadmin_decider::TaskEvalSample = serde_json::from_str(trimmed)
+                        .with_context(|| {
+                            format!(
+                                "invalid JSONL at line {} of {}",
+                                lineno + 1,
+                                samples.display()
+                            )
+                        })?;
+                    parsed.push(sample);
+                }
+                let result = frenchadmin_decider::metrics::evaluate_target_relation_gate(
+                    &parsed, *threshold,
+                );
+                if let Some(parent) = out.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let body = serde_json::to_string_pretty(&result)?;
+                std::fs::write(out, &body)?;
+                println!("{body}");
+                if !result.approved {
+                    bail!(
+                        "decider promotion gate rejected: {}",
+                        result.reasons.join("; ")
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if let Command::Models {
+        command:
+            ModelsCommand::Verify {
+                model,
+                tokenizer,
+                expected_model_sha256,
+                expected_tokenizer_sha256,
+            },
+    } = &cli.command
+    {
+        let model_sha = frenchadmin_embed_onnx::sha256_file(model)
+            .map_err(|e| anyhow::anyhow!("model hash failed: {e}"))?;
+        let tok_sha = frenchadmin_embed_onnx::sha256_file(tokenizer)
+            .map_err(|e| anyhow::anyhow!("tokenizer hash failed: {e}"))?;
+        if let Some(exp) = expected_model_sha256
+            && !model_sha.eq_ignore_ascii_case(exp)
+        {
+            bail!("model SHA-256 mismatch: expected {exp}, got {model_sha}");
+        }
+        if let Some(exp) = expected_tokenizer_sha256
+            && !tok_sha.eq_ignore_ascii_case(exp)
+        {
+            bail!("tokenizer SHA-256 mismatch: expected {exp}, got {tok_sha}");
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "model_sha256": model_sha,
+                "tokenizer_sha256": tok_sha,
+                "network_calls": 0
+            }))?
+        );
+        return Ok(());
+    }
+
+    if let Command::Subset {
+        command: SubsetCommand::Verify { path },
+    } = &cli.command
+    {
+        let artifact: frenchadmin_subset::SubsetBuildArtifact =
+            serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let report = frenchadmin_subset::verify_subset(&artifact);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !report.valid {
+            bail!(
+                "subset verification failed with {} error(s)",
+                report.errors.len()
+            );
+        }
+        return Ok(());
+    }
+
+    if let Command::Subset {
+        command: SubsetCommand::Diff { left, right },
+    } = &cli.command
+    {
+        let l: frenchadmin_subset::SubsetBuildArtifact =
+            serde_json::from_str(&std::fs::read_to_string(left)?)?;
+        let r: frenchadmin_subset::SubsetBuildArtifact =
+            serde_json::from_str(&std::fs::read_to_string(right)?)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&frenchadmin_subset::diff_subsets(&l, &r))?
+        );
+        return Ok(());
+    }
+
+    let (config, config_path) = load_config(&cli)?;
+    let is_prod = config.storage.profile == Profile::Prod;
+    let db = cli
+        .db
+        .clone()
+        .or_else(|| config.storage.sqlite_path.clone())
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_DB));
+
+    match cli.command {
+        Command::Config { .. }
+        | Command::Eval { .. }
+        | Command::Models { .. }
+        | Command::Subset {
+            command: SubsetCommand::Verify { .. } | SubsetCommand::Diff { .. },
+        } => {
+            unreachable!("handled above")
+        }
+        Command::Init => {
+            let artifact_store = ArtifactStore::new(&config.storage.artifact_dir);
+            artifact_store.ensure_layout().with_context(|| {
+                format!(
+                    "creating artifact directory {}",
+                    config.storage.artifact_dir.display()
+                )
+            })?;
+            if is_prod {
+                let pg = connect_pg(&config).await?;
+                let ver = pg.migrate().await.context("migrating PostgreSQL schema")?;
+                println!(
+                    "initialized PostgreSQL schema v{ver} · artifacts {}",
+                    config.storage.artifact_dir.display()
+                );
+            } else {
+                let store = init_store(&db)?;
+                println!(
+                    "initialized SQLite schema v{} at {} · artifacts {}",
+                    store.schema_version()?.unwrap_or(0),
+                    store.path().display(),
+                    config.storage.artifact_dir.display()
+                );
+            }
+        }
+        Command::Db { command } => {
+            if is_prod {
+                match command {
+                    DbCommand::Migrate => {
+                        let pg = connect_pg(&config).await?;
+                        let ver = pg.migrate().await.context("migrating PostgreSQL schema")?;
+                        println!("PostgreSQL schema v{ver} ready");
+                    }
+                    DbCommand::Check { json } => {
+                        let store = open_app_store(&config, &db).await?;
+                        print_doctor_app(&store, &config, config_path.as_deref(), json).await?;
+                    }
+                    DbCommand::Backup { .. } | DbCommand::Restore { .. } => {
+                        bail!(
+                            "for profile `prod`, use `pg_dump` / `pg_restore` (see scripts/pg_backup_drill.sh)"
+                        );
+                    }
+                }
+            } else {
+                match command {
+                    DbCommand::Migrate => {
+                        let store = init_store(&db)?;
+                        println!(
+                            "schema v{} ready at {}",
+                            store.schema_version()?.unwrap_or(0),
+                            store.path().display()
+                        );
+                    }
+                    DbCommand::Check { json } => {
+                        let store = open_store(&db)?;
+                        print_doctor(&store, &config, config_path.as_deref(), json)?;
+                    }
+                    DbCommand::Backup { to, json } => {
+                        let store = open_store(&db)?;
+                        let report = store
+                            .backup_to(&to)
+                            .with_context(|| format!("backing up database to {}", to.display()))?;
+                        print_backup(&report, json)?;
+                    }
+                    DbCommand::Restore {
+                        from,
+                        to,
+                        sha256,
+                        json,
+                    } => {
+                        let sha256 = sha256.as_deref().ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "restore requires --sha256 with the expected backup checksum"
+                            )
+                        })?;
+                        let expected = parse_sha256(sha256)?;
+                        let report = restore_database(&from, &to, expected)
+                            .with_context(|| format!("restoring backup from {}", from.display()))?;
+                        print_backup(&report, json)?;
+                    }
+                }
+            }
+        }
+        Command::Ingest(args) => {
+            let expected_sha256 = args.sha256.as_deref().map(parse_sha256).transpose()?;
+            let source_published_at = args
+                .published_at
+                .as_deref()
+                .map(|value| -> Result<DateTime<Utc>> {
+                    Ok(DateTime::parse_from_rfc3339(value)
+                        .with_context(|| format!("invalid --published-at {value:?}"))?
+                        .with_timezone(&Utc))
+                })
+                .transpose()?;
+            let path = args
+                .file
+                .clone()
+                .or_else(|| args.archive.clone())
+                .expect("clap requires one source");
+            let policy_name = select_source_policy(
+                &config,
+                args.source_name.as_deref(),
+                args.source_key.as_deref(),
+                args.corpus.as_str(),
+            )?;
+            let policy = config.effective_source_config(policy_name)?;
+            let mut archive_limits = config.ingest.archive.clone();
+            archive_limits.max_total_bytes = policy.max_archive_expansion_bytes;
+            archive_limits.max_compression_ratio = policy.max_archive_expansion_ratio;
+            archive_limits.max_member_bytes = archive_limits
+                .max_member_bytes
+                .min(archive_limits.max_total_bytes);
+            if let Some(message) = archive_limits.validate().into_iter().next() {
+                bail!("invalid effective archive limits for source policy: {message}");
+            }
+            let request = IngestRequest {
+                corpus: args.corpus,
+                path: path.clone(),
+                source_url: args.source_url,
+                license_id: args.license,
+                source_key: args.source_key,
+                expected_sha256,
+                expected_md5: args.md5,
+                source_published_at,
+                artifact_dir: config.storage.artifact_dir.clone(),
+                resume: args.resume,
+                chunk_spec: ChunkSpec::default(),
+                settings: IngestSettings {
+                    archive_limits,
+                    parse_limits: config.ingest.parse.clone(),
+                    allow_partial_generation: args.allow_partial
+                        || config.ingest.allow_partial_generation,
+                    require_checksum: policy.require_checksum && !policy.accept_without_checksum,
+                },
+            };
+
+            if is_prod {
+                let pg = connect_pg(&config).await?;
+                pg.ensure_migrated().await?;
+                let summary = ingest_to_postgres(&pg, &request, args.archive.is_some())
+                    .await
+                    .with_context(|| format!("ingesting {} to PostgreSQL", path.display()))?;
+                if args.json {
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                } else {
+                    println!(
+                        "ingested (prod/postgres) {} · docs {} · versions {} · units {} · chunks {} · quarantined {}",
+                        summary["source_key"].as_str().unwrap_or(""),
+                        summary["documents"],
+                        summary["versions"],
+                        summary["units"],
+                        summary["chunks"],
+                        summary["quarantined"]
+                    );
+                }
+            } else {
+                let store = open_store(&db)?;
+                let service = IngestService::new(store);
+                if args.archive.is_some() {
+                    let report = service
+                        .ingest_archive(&request)
+                        .with_context(|| format!("ingesting archive {}", path.display()))?;
+                    print_archive_report(&report, args.json)?;
+                    if !report.accepted {
+                        bail!(
+                            "archive ingest was not accepted: {} member failure(s)",
+                            report.failures.len()
+                        );
+                    }
+                } else {
+                    let report = service
+                        .ingest_file(&request)
+                        .with_context(|| format!("ingesting {}", path.display()))?;
+                    print_ingest_report(&report, args.json)?;
+                }
+            }
+        }
+        Command::Status { json } => {
+            let store = open_app_store(&config, &db).await?;
+            let status = store.database_status().await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            } else {
+                println!("database: {} ({})", status.path, store.backend_name());
+                println!(
+                    "schema v{} · integrity {} · fingerprint {}",
+                    status.schema_version,
+                    status.integrity,
+                    &status.fingerprint[..status.fingerprint.len().min(16)]
+                );
+                println!(
+                    "documents {} · versions {} · units {} · chunks {} · artifacts {} · edges {} · fts {}",
+                    status.documents,
+                    status.versions,
+                    status.units,
+                    status.chunks,
+                    status.artifacts,
+                    status.artifact_edges,
+                    status.fts_rows
+                );
+                for corpus in &status.corpora {
+                    println!(
+                        "  {:<5} docs {:>6} · versions {:>6} · units {:>6} · chunks {:>6} · artifacts {:>4}",
+                        corpus.corpus.to_string(),
+                        corpus.documents,
+                        corpus.versions,
+                        corpus.units,
+                        corpus.chunks,
+                        corpus.artifacts
+                    );
+                }
+                if let Some(run) = &status.corpora.iter().find_map(|c| c.latest_ingest.clone()) {
+                    println!(
+                        "latest ingest: {} ({}) fingerprint {}",
+                        run.run_id,
+                        run.state,
+                        run.fingerprint.as_deref().unwrap_or("—")
+                    );
+                }
+            }
+        }
+        Command::Search(args) => {
+            let store = open_app_store(&config, &db).await?;
+            let facts_date = match args.facts_date.as_deref() {
+                Some(value) => Some(
+                    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                        .with_context(|| format!("invalid --facts-date {value:?}"))?,
+                ),
+                None => None,
+            };
+            let hits = store
+                .search(args.query.clone(), args.limit, facts_date)
+                .await?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "query": args.query,
+                        "facts_date": args.facts_date,
+                        "hits": hits,
+                    }))?
+                );
+            } else if hits.is_empty() {
+                println!("no hits for {:?}", args.query);
+            } else {
+                for (index, hit) in hits.iter().enumerate() {
+                    let title = hit
+                        .document
+                        .title
+                        .clone()
+                        .unwrap_or_else(|| hit.document.source_id.clone());
+                    println!(
+                        "{}. {} · {} · {} [{}, {})",
+                        index + 1,
+                        title,
+                        hit.document.source_id,
+                        hit.document.corpus,
+                        hit.chunk.byte_start,
+                        hit.chunk.byte_end
+                    );
+                    println!(
+                        "   valid {} → {} · status {} · score {:.4}",
+                        hit.version
+                            .valid_from
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| "—".to_owned()),
+                        hit.version
+                            .valid_to
+                            .map(|value| value.to_string())
+                            .unwrap_or_else(|| "—".to_owned()),
+                        hit.version.status,
+                        hit.score
+                    );
+                    println!("   {}", hit.chunk.text.replace('\n', " "));
+                }
+            }
+        }
+        Command::Serve(args) => {
+            let addr = args.addr.unwrap_or(config.privacy.bind);
+            let mut serve_config = config.clone();
+            serve_config.privacy.bind = addr;
+            if args.allow_remote {
+                serve_config.privacy.allow_remote = true;
+            }
+            if !addr.ip().is_loopback() && !serve_config.privacy.allow_remote {
+                bail!("refusing to bind non-loopback address {addr} without --allow-remote");
+            }
+            serve_config
+                .validate()
+                .context("validating serve privacy configuration")?;
+            let auth_token = if serve_config.privacy.allow_remote {
+                let env_name = serve_config
+                    .privacy
+                    .auth_token_env
+                    .as_deref()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("remote binding requires privacy.auth_token_env")
+                    })?;
+                let token = std::env::var(env_name).with_context(|| {
+                    format!("reading API bearer token from environment variable {env_name}")
+                })?;
+                if token.trim().is_empty() {
+                    bail!("API bearer token environment variable {env_name} is empty");
+                }
+                Some(token)
+            } else {
+                None
+            };
+            let store = open_app_store(&config, &db).await?;
+            let embedder = load_optional_embedder(
+                args.model_dir.as_deref(),
+                args.model.as_deref(),
+                args.tokenizer.as_deref(),
+                &args.space_id,
+                "gpahal/bge-m3-onnx-int8",
+                "2b34e84df040034d4b9eabb62383a87c18955822",
+                None,
+                None,
+            )?;
+            frenchadmin_server::serve_app_store(store, addr, auth_token, embedder).await?;
+        }
+        Command::Embed(args) => {
+            let store = open_app_store(&config, &db).await?;
+            let (model_path, tokenizer_path) = resolve_model_paths(
+                args.model_dir.as_deref(),
+                args.model.as_deref(),
+                args.tokenizer.as_deref(),
+            )?;
+            let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
+                space_id: args.space_id.clone(),
+                model_name: args.model_name,
+                model_revision: args.model_revision,
+                model_path,
+                tokenizer_path,
+                expected_model_sha256: args.expected_model_sha256,
+                expected_tokenizer_sha256: args.expected_tokenizer_sha256,
+                chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
+                max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
+            };
+            let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
+                .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
+            let mut space = frenchadmin_retrieval::Embedder::space(&embedder).clone();
+            space.state = frenchadmin_retrieval::EmbeddingSpaceState::Building;
+            store.put_embedding_space(&space).await?;
+
+            let batch_size = args.batch_size.clamp(1, 256);
+            let mut embedded_total = 0usize;
+            let mut sparse_terms_total = 0usize;
+            let started = std::time::Instant::now();
+            loop {
+                let remaining = args
+                    .max_chunks
+                    .map(|cap| cap.saturating_sub(embedded_total));
+                if remaining == Some(0) {
+                    break;
+                }
+                let fetch = remaining.map_or(batch_size, |r| r.min(batch_size));
+                let chunks = store.list_unembedded_chunks(&args.space_id, fetch).await?;
+                if chunks.is_empty() {
+                    break;
+                }
+                let inputs: Vec<frenchadmin_retrieval::EmbeddingInput> = chunks
+                    .iter()
+                    .filter_map(|c| {
+                        let id = uuid::Uuid::parse_str(&c.chunk_id).ok()?;
+                        let text = match c.title.as_deref() {
+                            Some(t) if !t.trim().is_empty() => format!("{t}\n{}", c.text),
+                            _ => c.text.clone(),
+                        };
+                        Some(frenchadmin_retrieval::EmbeddingInput {
+                            chunk_id: frenchadmin_domain::ChunkId(id),
+                            text,
+                        })
+                    })
+                    .collect();
+                let outputs = frenchadmin_retrieval::Embedder::embed(&embedder, &inputs)
+                    .map_err(|e| anyhow::anyhow!("embedding batch failed: {e}"))?;
+                let bundle: Vec<frenchadmin_store_sqlite::extensions::EmbeddingBundleItem> =
+                    outputs
+                        .into_iter()
+                        .map(|o| {
+                            sparse_terms_total += o.sparse.len();
+                            (o.chunk_id.to_string(), o.dense, o.sparse)
+                        })
+                        .collect();
+                let batch_len = bundle.len();
+                store.put_embedding_batch(&args.space_id, bundle).await?;
+                embedded_total += batch_len;
+                tracing::info!(embedded_total, batch_len, "embedded chunk batch");
+            }
+
+            let unembedded_left = store.list_unembedded_chunks(&args.space_id, 1).await?.len();
+            let final_state = if args.activate && unembedded_left == 0 {
+                frenchadmin_retrieval::EmbeddingSpaceState::Active
+            } else if unembedded_left == 0 {
+                frenchadmin_retrieval::EmbeddingSpaceState::Validated
+            } else {
+                frenchadmin_retrieval::EmbeddingSpaceState::Building
+            };
+            store
+                .set_embedding_space_state(&args.space_id, final_state)
+                .await?;
+            let total_vectors = store.chunk_vector_count(&args.space_id).await?;
+            let total_sparse = store.chunk_sparse_term_count(&args.space_id).await?;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let report = json!({
+                "backend": store.backend_name(),
+                "space_id": args.space_id,
+                "state": final_state.as_str(),
+                "embedded_this_run": embedded_total,
+                "sparse_terms_this_run": sparse_terms_total,
+                "total_vectors": total_vectors,
+                "total_sparse_terms": total_sparse,
+                "unembedded_remaining": unembedded_left > 0,
+                "elapsed_ms": elapsed_ms,
+                "model_sha256": space.model_sha256,
+                "tokenizer_sha256": space.tokenizer_sha256,
+                "runtime": space.runtime,
+                "runtime_version": space.runtime_version,
+            });
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "embed complete ({}): space {} ({}) · +{} chunks · {} total vectors · {} sparse terms · {}ms",
+                    store.backend_name(),
+                    args.space_id,
+                    final_state.as_str(),
+                    embedded_total,
+                    total_vectors,
+                    total_sparse,
+                    elapsed_ms
+                );
+            }
+        }
+        Command::Doctor { json } => {
+            let store = open_app_store(&config, &db).await?;
+            print_doctor_app(&store, &config, config_path.as_deref(), json).await?;
+        }
+        Command::Mcp => {
+            let store = open_app_store(&config, &db).await?;
+            frenchadmin_server::mcp::run_mcp_stdio_app_store(&store)
+                .await
+                .context("running MCP stdio server")?;
+        }
+        Command::Crossref { text } => {
+            let mentions = frenchadmin_crossref::extract_mentions(&text, None, None, &[], false);
+            println!("{}", serde_json::to_string_pretty(&mentions)?);
+        }
+        Command::Graph {
+            seeds,
+            depth,
+            facts_date,
+        } => {
+            let store = open_app_store(&config, &db).await?;
+            let seed_ids: Vec<String> = seeds
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let date = facts_date
+                .as_deref()
+                .map(|v| {
+                    NaiveDate::parse_from_str(v, "%Y-%m-%d")
+                        .with_context(|| format!("invalid --facts-date {v:?}"))
+                })
+                .transpose()?;
+            let result = store
+                .graph_neighborhood(seed_ids, depth, 100, None, None, date)
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        Command::CrossrefIndex => {
+            let store = open_app_store(&config, &db).await?;
+            let policy = frenchadmin_crossref::ResolutionPolicy::default();
+            let report = store.index_cross_references(policy).await?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        Command::Subset {
+            command: SubsetCommand::Build { manifest, out },
+        } => {
+            let store = open_app_store(&config, &db).await?;
+            let parsed = frenchadmin_subset::SubsetManifest::load(&manifest)?;
+            let available = store.list_document_source_ids().await?;
+            let edges: Vec<frenchadmin_subset::SubsetEdgeInput> = store
+                .list_all_relation_edges()
+                .await?
+                .into_iter()
+                .map(|e| frenchadmin_subset::SubsetEdgeInput {
+                    edge_id: e.edge_id,
+                    source_id: e.source_id,
+                    target_id: e.target_id,
+                    relation_kind: e.relation_kind,
+                    evidence_kind: e.evidence_kind,
+                })
+                .collect();
+            let artifact = frenchadmin_subset::build_subset(&parsed, &available, &edges)?;
+            if let Some(parent) = out.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&out, serde_json::to_vec_pretty(&artifact)?)?;
+            println!(
+                "subset built: {} · {} members · {} edges · {} cuts · fingerprint {}",
+                artifact.name,
+                artifact.members.len(),
+                artifact.edges.len(),
+                artifact.closure_cuts.len(),
+                &artifact.output_fingerprint[..16]
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn load_config(cli: &Cli) -> Result<(AppConfig, Option<PathBuf>)> {
+    match &cli.config {
+        Some(path) => {
+            let config = AppConfig::load(path)
+                .with_context(|| format!("loading configuration {}", path.display()))?;
+            Ok((config, Some(path.clone())))
+        }
+        None => {
+            let config = AppConfig::default();
+            config
+                .validate()
+                .context("validating default configuration")?;
+            Ok((config, None))
+        }
+    }
+}
+
+fn select_source_policy<'a>(
+    config: &'a AppConfig,
+    explicit: Option<&'a str>,
+    source_key: Option<&'a str>,
+    corpus: &'a str,
+) -> Result<Option<&'a str>> {
+    if let Some(name) = explicit {
+        if config.sources.contains_key(name) {
+            return Ok(Some(name));
+        }
+        bail!("source policy `{name}` is not configured under [sources]");
+    }
+    for candidate in [source_key, Some(corpus)].into_iter().flatten() {
+        if let Some((name, _)) = config.sources.get_key_value(candidate) {
+            return Ok(Some(name.as_str()));
+        }
+    }
+    if config.sources.len() == 1
+        && let Some((name, _)) = config.sources.iter().next()
+    {
+        return Ok(Some(name.as_str()));
+    }
+    Ok(None)
+}
+
+fn parse_sha256(value: &str) -> Result<Sha256Digest> {
+    let trimmed = value.strip_prefix("sha256:").unwrap_or(value);
+    Sha256Digest::parse_hex(trimmed).with_context(|| format!("invalid SHA-256 digest {value:?}"))
+}
+
+fn init_store(path: &Path) -> Result<SqliteStore> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating database directory {}", parent.display()))?;
+    }
+    let store = SqliteStore::open(path)
+        .with_context(|| format!("opening SQLite database {}", path.display()))?;
+    store.migrate().context("migrating SQLite schema")?;
+    Ok(store)
+}
+
+fn open_store(path: &Path) -> Result<SqliteStore> {
+    let store = SqliteStore::open(path)
+        .with_context(|| format!("opening SQLite database {}", path.display()))?;
+    store
+        .ensure_migrated()
+        .with_context(|| format!("database {} is not initialized", path.display()))?;
+    Ok(store)
+}
+
+fn print_ingest_report(report: &IngestReport, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else if report.skipped {
+        println!(
+            "skipped {}: already ingested (fingerprint {})",
+            report.source_key, report.fingerprint
+        );
+    } else {
+        println!("ingested {}", report.source_key);
+        println!("  artifact:    {}", report.artifact_id);
+        println!("  fingerprint: {}", report.fingerprint);
+        println!(
+            "  records:     {} document(s), {} version(s), {} unit(s), {} chunk(s)",
+            report.documents, report.versions, report.units, report.chunks
+        );
+        for id in &report.document_ids {
+            println!("  document:    {id}");
+        }
+        for warning in &report.warnings {
+            println!("  warning:     {} — {}", warning.code, warning.message);
+        }
+    }
+    Ok(())
+}
+
+fn print_archive_report(report: &ArchiveIngestReport, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+        return Ok(());
+    }
+    if report.skipped {
+        println!(
+            "skipped archive {}: already ingested (fingerprint {})",
+            report.source_key, report.fingerprint
+        );
+    } else {
+        println!("ingested archive {}", report.source_key);
+        println!("  artifact:    {}", report.archive_artifact_id);
+        println!("  manifest:    {}", report.manifest_digest);
+        println!("  fingerprint: {}", report.fingerprint);
+        println!(
+            "  records:     {} document(s), {} version(s), {} unit(s), {} chunk(s)",
+            report.documents, report.versions, report.units, report.chunks
+        );
+    }
+    println!(
+        "  members:     {} parsed · {} failed · {} ignored · state {}",
+        report.members.len(),
+        report.failures.len(),
+        report.ignored_members,
+        report.state
+    );
+    for member in &report.members {
+        println!(
+            "    {} · {} document(s) · {} chunk(s){}",
+            member.source_key,
+            member.documents,
+            member.chunks,
+            if member.skipped { " (skipped)" } else { "" }
+        );
+    }
+    for failure in &report.failures {
+        println!(
+            "    FAILED {} · {} — {}",
+            failure.path, failure.error_code, failure.message
+        );
+    }
+    Ok(())
+}
+
+fn print_backup(report: &BackupReport, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else {
+        println!("database backup: {}", report.path);
+        println!("  sha256:      {}", report.sha256);
+        println!(
+            "  bytes:       {} · schema v{} · integrity {}",
+            report.byte_length, report.schema_version, report.integrity
+        );
+    }
+    Ok(())
+}
+
+fn print_doctor(
+    store: &SqliteStore,
+    config: &AppConfig,
+    config_path: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    let mut status = store.database_status()?;
+    status.corpora = store.corpus_status()?;
+    let quarantine = store.quarantine_count()?;
+    let fts_ok = status.fts_rows == status.chunks;
+    let embedding = config
+        .models
+        .embedding
+        .as_ref()
+        .map(|model| format!("{}/{}@{}", model.provider, model.model, model.revision))
+        .unwrap_or_else(|| "not configured in M1".to_owned());
+    let config_digest = config.digest()?;
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "database": status,
+                "quarantine": quarantine,
+                "fts5": fts_ok,
+                "privacy": {
+                    "hosted_generation": if config.privacy.hosted_generation_enabled { "enabled" } else { "disabled" },
+                    "default_bind": config.privacy.bind.to_string(),
+                    "remote_bind_requires_flag": true
+                },
+                "config": {
+                    "digest": config_digest.to_hex(),
+                    "path": config_path.map(|path| path.display().to_string()),
+                    "profile": config.storage.profile.as_str(),
+                    "artifact_dir": config.storage.artifact_dir.display().to_string(),
+                    "require_checksum": config.ingest.require_checksum,
+                    "allow_partial_generation": config.ingest.allow_partial_generation
+                },
+                "model": {
+                    "embedding": embedding,
+                    "remote_calls": false
+                }
+            }))?
+        );
+        return Ok(());
+    }
+
+    println!("database: {}", status.path);
+    println!("schema:   v{}", status.schema_version);
+    println!("integrity: {}", status.integrity);
+    println!("fingerprint: {}", status.fingerprint);
+    println!(
+        "rows: documents {} · versions {} · units {} · chunks {} · artifacts {} · edges {} · fts {}",
+        status.documents,
+        status.versions,
+        status.units,
+        status.chunks,
+        status.artifacts,
+        status.artifact_edges,
+        status.fts_rows
+    );
+    println!("quarantine: {quarantine}");
+    println!(
+        "config: {} · profile {} · digest {}",
+        config_path
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "defaults".to_owned()),
+        config.storage.profile.as_str(),
+        config_digest.short()
+    );
+    println!("privacy: hosted generation disabled; bind defaults to loopback");
+    println!("models: {embedding}; no remote calls");
+    Ok(())
+}
+
+fn parse_corpus(value: &str) -> Result<Corpus, String> {
+    value.parse()
+}
+
+fn resolve_model_paths(
+    model_dir: Option<&Path>,
+    model: Option<&Path>,
+    tokenizer: Option<&Path>,
+) -> Result<(PathBuf, PathBuf)> {
+    let model_path = model
+        .map(Path::to_path_buf)
+        .or_else(|| model_dir.map(|d| d.join("model_quantized.onnx")))
+        .or_else(|| model_dir.map(|d| d.join("model.onnx")))
+        .ok_or_else(|| anyhow::anyhow!("specify --model-dir or --model and --tokenizer"))?;
+    let tokenizer_path = tokenizer
+        .map(Path::to_path_buf)
+        .or_else(|| model_dir.map(|d| d.join("tokenizer.json")))
+        .ok_or_else(|| anyhow::anyhow!("specify --model-dir or --tokenizer"))?;
+    if !model_path.exists() {
+        bail!("model file not found: {}", model_path.display());
+    }
+    if !tokenizer_path.exists() {
+        bail!("tokenizer file not found: {}", tokenizer_path.display());
+    }
+    Ok((model_path, tokenizer_path))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_optional_embedder(
+    model_dir: Option<&Path>,
+    model: Option<&Path>,
+    tokenizer: Option<&Path>,
+    space_id: &str,
+    model_name: &str,
+    model_revision: &str,
+    expected_model_sha256: Option<String>,
+    expected_tokenizer_sha256: Option<String>,
+) -> Result<Option<std::sync::Arc<dyn frenchadmin_retrieval::Embedder>>> {
+    if model_dir.is_none() && model.is_none() && tokenizer.is_none() {
+        return Ok(None);
+    }
+    let (model_path, tokenizer_path) = resolve_model_paths(model_dir, model, tokenizer)?;
+    let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
+        space_id: space_id.to_owned(),
+        model_name: model_name.to_owned(),
+        model_revision: model_revision.to_owned(),
+        model_path,
+        tokenizer_path,
+        expected_model_sha256,
+        expected_tokenizer_sha256,
+        chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
+        max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
+    };
+    let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
+        .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
+    Ok(Some(std::sync::Arc::new(embedder)))
+}
+
+async fn connect_pg(config: &AppConfig) -> Result<PostgresStore> {
+    let url = config
+        .storage
+        .postgres_url
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("profile `prod` requires storage.postgres_url"))?;
+    PostgresStore::connect(url, 8)
+        .await
+        .context("connecting to PostgreSQL")
+}
+
+async fn open_app_store(config: &AppConfig, db: &Path) -> Result<AppStore> {
+    if config.storage.profile == Profile::Prod {
+        let pg = connect_pg(config).await?;
+        pg.ensure_migrated()
+            .await
+            .context("PostgreSQL database is not initialized")?;
+        Ok(AppStore::Postgres(pg))
+    } else {
+        Ok(AppStore::Sqlite(open_store(db)?))
+    }
+}
+
+async fn print_doctor_app(
+    store: &AppStore,
+    config: &AppConfig,
+    config_path: Option<&Path>,
+    json: bool,
+) -> Result<()> {
+    if let Some(sqlite) = store.as_sqlite() {
+        return print_doctor(sqlite, config, config_path, json);
+    }
+    let status = store.database_status().await?;
+    let snap = store.metrics_snapshot().await?;
+    let config_digest = config.digest()?;
+    let embedding = config
+        .models
+        .embedding
+        .as_ref()
+        .map(|model| format!("{}/{}@{}", model.provider, model.model, model.revision))
+        .unwrap_or_else(|| "not configured".to_owned());
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "database": status,
+                "quarantine": snap.quarantine_members,
+                "fts_backend": "postgresql_french_tsvector",
+                "privacy": {
+                    "hosted_generation": if config.privacy.hosted_generation_enabled { "enabled" } else { "disabled" },
+                    "default_bind": config.privacy.bind.to_string(),
+                    "remote_bind_requires_flag": true
+                },
+                "config": {
+                    "digest": config_digest.to_hex(),
+                    "path": config_path.map(|p| p.display().to_string()),
+                    "profile": config.storage.profile.as_str(),
+                    "artifact_dir": config.storage.artifact_dir.display().to_string(),
+                    "require_checksum": config.ingest.require_checksum,
+                    "allow_partial_generation": config.ingest.allow_partial_generation
+                },
+                "model": {
+                    "embedding": embedding,
+                    "remote_calls": false
+                }
+            }))?
+        );
+    } else {
+        println!("database: postgresql (prod profile)");
+        println!("schema:   v{}", status.schema_version);
+        println!("integrity: {}", status.integrity);
+        println!("fingerprint: {}", status.fingerprint);
+        println!(
+            "rows: documents {} · versions {} · units {} · chunks {} · artifacts {} · edges {} · mentions {} · reviews {}",
+            snap.documents,
+            snap.versions,
+            snap.units,
+            snap.chunks,
+            snap.artifacts,
+            snap.relation_edges,
+            snap.mentions,
+            snap.review_items
+        );
+        println!("quarantine: {}", snap.quarantine_members);
+        println!(
+            "config: {} · profile {} · digest {}",
+            config_path
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "defaults".to_owned()),
+            config.storage.profile.as_str(),
+            config_digest.short()
+        );
+        println!("privacy: hosted generation disabled; bind defaults to loopback");
+        println!("models: {embedding}; no remote calls");
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_source_artifact(
+    corpus: Corpus,
+    source_key: &str,
+    source_url: &str,
+    source_digest: Option<String>,
+    sha256: Sha256Digest,
+    byte_length: u64,
+    retrieved_at: DateTime<Utc>,
+    source_published_at: Option<DateTime<Utc>>,
+    license_id: &str,
+    local_path: &Path,
+) -> frenchadmin_domain::SourceArtifact {
+    let artifact_id = frenchadmin_domain::ArtifactId::from_digest(sha256);
+    frenchadmin_domain::SourceArtifact {
+        artifact_id,
+        corpus,
+        source_key: source_key.to_owned(),
+        source_url: source_url.to_owned(),
+        source_digest,
+        sha256,
+        byte_length,
+        retrieved_at,
+        source_published_at,
+        license_id: license_id.to_owned(),
+        local_path: local_path.display().to_string(),
+    }
+}
+
+async fn ingest_to_postgres(
+    pg: &PostgresStore,
+    request: &IngestRequest,
+    is_archive: bool,
+) -> Result<serde_json::Value> {
+    let artifact_store = ArtifactStore::new(&request.artifact_dir);
+    artifact_store.ensure_layout()?;
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let retrieved_at = Utc::now();
+    let source_key = request.source_key.clone().unwrap_or_else(|| {
+        request
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "source".to_owned())
+    });
+    let source_url = request
+        .source_url
+        .clone()
+        .unwrap_or_else(|| format!("file://{}", request.path.display()));
+    let max_bytes = request.settings.archive_limits.max_total_bytes;
+    let raw_bytes = frenchadmin_corpus_dila::read_file_limited(&request.path, max_bytes)?;
+    if let Some(expected) = request.expected_sha256 {
+        frenchadmin_corpus_dila::verify_sha256_bytes(&raw_bytes, expected)?;
+    } else if request.settings.require_checksum {
+        bail!("source policy requires --sha256 checksum verification");
+    }
+    let stored = artifact_store.put_bytes(&raw_bytes)?;
+    let source_artifact = make_source_artifact(
+        request.corpus,
+        &source_key,
+        &source_url,
+        request.expected_md5.clone(),
+        stored.digest,
+        stored.byte_length,
+        retrieved_at,
+        request.source_published_at,
+        &request.license_id,
+        &stored.path,
+    );
+    pg.put_source(&source_artifact).await?;
+
+    let mut docs_n = 0i64;
+    let mut vers_n = 0i64;
+    let mut units_n = 0i64;
+    let mut chunks_n = 0i64;
+    let mut quarantined = 0i64;
+
+    if !is_archive {
+        let parsed = frenchadmin_parser::parse_member(
+            request.corpus,
+            &raw_bytes,
+            &source_key,
+            &source_artifact,
+            retrieved_at,
+            &request.chunk_spec,
+            &request.settings.parse_limits,
+        )?;
+        for doc in &parsed.documents {
+            pg.put_parsed_document(doc).await?;
+            docs_n += 1;
+            vers_n += 1;
+            units_n += doc.units.len() as i64;
+            chunks_n += doc.chunks.len() as i64;
+        }
+    } else {
+        let format =
+            frenchadmin_corpus_dila::archive_format_from_path(&request.path).ok_or_else(|| {
+                anyhow::anyhow!("unsupported archive format: {}", request.path.display())
+            })?;
+        let extracted = frenchadmin_corpus_dila::extract_archive_with_format(
+            &request.path,
+            format,
+            &request.settings.archive_limits,
+            &artifact_store,
+        )?;
+        let mut bofip_pairs: std::collections::BTreeMap<
+            String,
+            (
+                Option<frenchadmin_corpus_dila::ExtractedMember>,
+                Option<frenchadmin_corpus_dila::ExtractedMember>,
+            ),
+        > = std::collections::BTreeMap::new();
+        for member in extracted.members {
+            if member.is_archive {
+                continue;
+            }
+            if request.corpus == Corpus::Bofip {
+                let p = Path::new(&member.logical_path);
+                let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let dir = p
+                    .parent()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let entry = bofip_pairs.entry(dir).or_insert((None, None));
+                if fname == "document.xml" {
+                    entry.0 = Some(member);
+                    continue;
+                } else if fname == "data.html" {
+                    entry.1 = Some(member);
+                    continue;
+                }
+            }
+            if !member.path.to_ascii_lowercase().ends_with(".xml") {
+                continue;
+            }
+            let bytes = match std::fs::read(&member.local_path) {
+                Ok(b) => b,
+                Err(e) => {
+                    quarantined += 1;
+                    pg.put_quarantine_member(
+                        &uuid::Uuid::new_v4().to_string(),
+                        &source_artifact.artifact_id.0,
+                        &member.logical_path,
+                        Some(&member.digest.to_hex()),
+                        "IO_ERROR",
+                        &e.to_string(),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let member_artifact = make_source_artifact(
+                request.corpus,
+                &member.logical_path,
+                &format!("{}#{}", source_url, member.logical_path),
+                None,
+                member.digest,
+                member.byte_length,
+                retrieved_at,
+                request.source_published_at,
+                &request.license_id,
+                &member.local_path,
+            );
+            pg.put_source(&member_artifact).await?;
+            match frenchadmin_parser::parse_member(
+                request.corpus,
+                &bytes,
+                &member.logical_path,
+                &member_artifact,
+                retrieved_at,
+                &request.chunk_spec,
+                &request.settings.parse_limits,
+            ) {
+                Ok(parsed) => {
+                    for doc in &parsed.documents {
+                        pg.put_parsed_document(doc).await?;
+                        docs_n += 1;
+                        vers_n += 1;
+                        units_n += doc.units.len() as i64;
+                        chunks_n += doc.chunks.len() as i64;
+                    }
+                }
+                Err(err) => {
+                    quarantined += 1;
+                    pg.put_quarantine_member(
+                        &uuid::Uuid::new_v4().to_string(),
+                        &source_artifact.artifact_id.0,
+                        &member.logical_path,
+                        Some(&member.digest.to_hex()),
+                        "PARSE_ERROR",
+                        &err.to_string(),
+                    )
+                    .await?;
+                }
+            }
+        }
+        for (dir, (xml_opt, html_opt)) in bofip_pairs {
+            let (Some(xml_m), Some(html_m)) = (xml_opt, html_opt) else {
+                quarantined += 1;
+                pg.put_quarantine_member(
+                    &uuid::Uuid::new_v4().to_string(),
+                    &source_artifact.artifact_id.0,
+                    &dir,
+                    None,
+                    "ORPHAN_BOFIP_MEMBER",
+                    "BOFiP directory is missing document.xml or data.html",
+                )
+                .await?;
+                continue;
+            };
+            let (xml_b, html_b) = match (
+                std::fs::read(&xml_m.local_path),
+                std::fs::read(&html_m.local_path),
+            ) {
+                (Ok(x), Ok(h)) => (x, h),
+                (Err(e), _) | (_, Err(e)) => {
+                    quarantined += 1;
+                    pg.put_quarantine_member(
+                        &uuid::Uuid::new_v4().to_string(),
+                        &source_artifact.artifact_id.0,
+                        &dir,
+                        Some(&xml_m.digest.to_hex()),
+                        "IO_ERROR",
+                        &e.to_string(),
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let xml_artifact = make_source_artifact(
+                Corpus::Bofip,
+                &xml_m.logical_path,
+                &format!("{}#{}", source_url, xml_m.logical_path),
+                None,
+                xml_m.digest,
+                xml_m.byte_length,
+                retrieved_at,
+                request.source_published_at,
+                &request.license_id,
+                &xml_m.local_path,
+            );
+            pg.put_source(&xml_artifact).await?;
+            match frenchadmin_parser::parse_bofip_member(
+                &xml_b,
+                &html_b,
+                &xml_m.logical_path,
+                &xml_artifact,
+                retrieved_at,
+                &request.chunk_spec,
+                &request.settings.parse_limits,
+            ) {
+                Ok(parsed) => {
+                    for doc in &parsed.documents {
+                        pg.put_parsed_document(doc).await?;
+                        docs_n += 1;
+                        vers_n += 1;
+                        units_n += doc.units.len() as i64;
+                        chunks_n += doc.chunks.len() as i64;
+                    }
+                }
+                Err(err) => {
+                    quarantined += 1;
+                    pg.put_quarantine_member(
+                        &uuid::Uuid::new_v4().to_string(),
+                        &source_artifact.artifact_id.0,
+                        &dir,
+                        Some(&xml_m.digest.to_hex()),
+                        "PARSE_ERROR",
+                        &err.to_string(),
+                    )
+                    .await?;
+                }
+            }
+        }
+    }
+
+    if quarantined > 0 && !request.settings.allow_partial_generation {
+        pg.put_ingest_run(
+            &run_id,
+            request.corpus,
+            "failed",
+            Some(&source_artifact.sha256.to_hex()),
+            docs_n,
+            vers_n,
+            units_n,
+            chunks_n,
+        )
+        .await?;
+        bail!(
+            "archive ingest had {quarantined} quarantined member(s); pass --allow-partial to accept"
+        );
+    }
+
+    pg.put_ingest_run(
+        &run_id,
+        request.corpus,
+        if quarantined > 0 {
+            "partial"
+        } else {
+            "succeeded"
+        },
+        Some(&source_artifact.sha256.to_hex()),
+        docs_n,
+        vers_n,
+        units_n,
+        chunks_n,
+    )
+    .await?;
+
+    Ok(json!({
+        "run_id": run_id,
+        "backend": "postgres",
+        "source_key": source_key,
+        "artifact_id": source_artifact.artifact_id.0,
+        "documents": docs_n,
+        "versions": vers_n,
+        "units": units_n,
+        "chunks": chunks_n,
+        "quarantined": quarantined,
+    }))
+}

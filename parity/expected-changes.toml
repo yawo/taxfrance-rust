@@ -1,0 +1,135 @@
+# Versioned register of intentional Python -> Rust differences.
+# Every [[change]] entry requires an issue, link, version and summary. Automated CI
+# accepts registered expected changes; promotion (release readiness) also
+# requires `reviewed_by` to name a reviewer (entries without it, blank, or
+# starting with "pending" are reported as unsigned).
+version = 1
+
+[[change]]
+id = "m1-artifact-retention"
+issue = "M1-RETENTION"
+link = "coding-sessions/M0.md"
+version = "m1-retention-v1"
+summary = "Rust retains immutable source artifacts instead of deleting XML files or moving BOFiP directories after processing."
+reviewed_by = "Yawo Kpotufe"
+category = "artifact_and_source_ids"
+field = "artifact.retention"
+rust_contains = "retained"
+
+[[change]]
+id = "m1-sha256-chunk-identity"
+issue = "M1-IDENTITY"
+link = "04-specs/parser-chunker.md"
+version = "m0-chars-v1"
+summary = "Content-addressed SHA-256 UUIDv5 chunk IDs replace legacy {doc_id}_{ordinal} IDs and xxh64 seed-2025 hashes."
+reviewed_by = "Yawo Kpotufe"
+category = "chunks"
+field = "chunks.*.chunk_id"
+
+[[change]]
+id = "m1-typed-text-units"
+issue = "M1-UNITS"
+link = "04-specs/corpus-storage.md"
+version = "m1-units-v1"
+summary = "Rust emits typed text units (article_body, jade_abstract, jade_body, bofip_body) instead of a single untyped legacy_text unit."
+reviewed_by = "Yawo Kpotufe"
+category = "version_and_hierarchy"
+field = "hierarchy.unit_kinds"
+python_contains = "legacy_text"
+
+[[change]]
+id = "m1-legi-title-hierarchy"
+issue = "M1-LEGI-TITLE"
+link = "04-specs/parser-chunker.md"
+version = "m0-legi-v1"
+summary = "Rust stores the parent code title in document.title (TITRE_TXT) rather than the deepest TITRE_TM subtitle, keeping the full subtitle chain in unit.title_context."
+reviewed_by = "Yawo Kpotufe"
+category = "canonical_document_fields"
+corpus = "legi"
+field = "fields.title"
+
+[[change]]
+id = "m1-legi-context-dedup"
+issue = "M1-LEGI-CONTEXT"
+link = "04-specs/parser-chunker.md"
+version = "m0-legi-v1"
+summary = "Rust keeps a single normalized hierarchy string in unit.title_context without Python's duplicated trailing subtitle line."
+reviewed_by = "Yawo Kpotufe"
+category = "chunks"
+corpus = "legi"
+field = "chunks.*.context_prefix"
+
+[[change]]
+id = "m1-legi-links-normalization"
+issue = "M1-LEGI-LINKS"
+link = "04-specs/parser-chunker.md"
+version = "m0-legi-v1"
+summary = "Rust normalizes absent LEGI link attributes to JSON null (instead of empty string) and collapses embedded newlines inside link titles."
+reviewed_by = "Yawo Kpotufe"
+category = "canonical_document_fields"
+corpus = "legi"
+field = "fields.links"
+
+[[change]]
+id = "m2-jade-body-loss-fix"
+issue = "M2-JADE-BODY"
+link = "coding-sessions/M2.md"
+version = "m2-jade-v1"
+summary = "Rust stores JADE ANA abstracts and BLOC_TEXTUEL/CONTENU bodies as independent units instead of discarding the decision body when ANA exists."
+reviewed_by = "Yawo Kpotufe"
+category = "version_and_hierarchy"
+corpus = "jade"
+fields = ["hierarchy.unit_count", "hierarchy.text"]
+
+[[change]]
+id = "m2-jade-body-chunks"
+issue = "M2-JADE-BODY"
+link = "coding-sessions/M2.md"
+version = "m2-jade-v1"
+summary = "Preserving the JADE decision body alongside ANA produces additional body chunks not present in Python's ANA-only output."
+reviewed_by = "Yawo Kpotufe"
+category = "chunks"
+corpus = "jade"
+fields = ["chunks.count", "chunks.*.presence"]
+
+[[change]]
+id = "m2-bofip-relation-nature-fix"
+issue = "M2-BOFIP-RELATIONS"
+link = "coding-sessions/M2.md"
+version = "m2-bofip-v1"
+summary = "Rust parses Dublin Core/BOFiP relations with strict Nature:Identifier parsing and preserves both nature and relation_type/direction."
+reviewed_by = "Yawo Kpotufe"
+category = "canonical_document_fields"
+corpus = "bofip"
+field = "fields.relations"
+
+[[change]]
+id = "m2-bofip-html-extraction-fix"
+issue = "M2-BOFIP-HTML"
+link = "coding-sessions/M2.md"
+version = "m2-bofip-v1"
+summary = "Rust extracts BOFiP data.html via scraper 0.29.0, skipping head/script/style subtrees and preserving inline spacing instead of Python's per-tag newlines and head-title duplication."
+reviewed_by = "Yawo Kpotufe"
+category = "version_and_hierarchy"
+corpus = "bofip"
+field = "hierarchy.text"
+
+[[change]]
+id = "m2-bofip-html-chunk-boundaries"
+issue = "M2-BOFIP-CHUNKER"
+link = "coding-sessions/M2.md"
+version = "m0-chars-v1"
+summary = "BOFiP chunks shift relative to Python because HTML extraction omits duplicated head titles/inline newlines and Rust currently uses m0-chars-v1 pending the v2 legal-separator chunker."
+reviewed_by = "Yawo Kpotufe"
+category = "chunks"
+corpus = "bofip"
+fields = [
+    "chunks.count",
+    "chunks.*.presence",
+    "chunks.*.text",
+    "chunks.*.text_sha256",
+    "chunks.*.char_length",
+    "chunks.*.token_count",
+    "chunks.*.byte_start",
+    "chunks.*.byte_end",
+]
