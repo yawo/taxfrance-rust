@@ -23,7 +23,8 @@ Local-first, provenance-preserving GraphRAG runtime for French tax law across **
 13. [Testing, Parity Harness & CI](#testing-parity-harness--ci)
 14. [Verified Pilot Benchmarks](#verified-pilot-benchmarks)
 15. [Operations, Backup, Rollback & Troubleshooting](#operations-backup-rollback--troubleshooting)
-16. [Documentation & Spec Index](#documentation--spec-index)
+16. [GCP Production Deployment & Access](#gcp-production-deployment--access)
+17. [Documentation & Spec Index](#documentation--spec-index)
 
 ---
 
@@ -632,9 +633,141 @@ Measured 2026-12-25 in `--release` mode against live official open-data deltas (
 
 ---
 
+## GCP Production Deployment & Access
+
+FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8**) is deployed on Google Cloud Platform in project **`crmhotep-482020`**, region **`us-west1`**. All resources use the `frenchadmin-*` namespace and leave existing `ohada-pg`, `ohada-api`, and `xfactur` resources untouched. See [GCP.md](GCP.md) for the full runbook and rollout log.
+
+> **Data-residency notice:** Deployed in `us-west1` (Oregon, USA). Before storing real GDPR-regulated French client *dossiers* or *notes cabinet*, consider migrating the Cloud Run service, Cloud SQL instance, and GCS bucket to an EU region (`europe-west9` Paris or `europe-west1` Belgium).
+
+### Live Endpoints & Resources
+
+| Component | Name / URL | Details |
+|---|---|---|
+| **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 (`allUsers` edge invoker; strict Bearer RBAC enforced inside `frenchadmin`) |
+| **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
+| **Cloud Run Service** | `frenchadmin-api` | `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), read-only GCS FUSE mount at `/models`, TCP `startupProbe` on `8080` |
+| **Cloud Run Job** | `frenchadmin-init` | One-shot `pgvector` + schema **v6** migration job |
+| **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
+| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:c794f56` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
+| **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`, SHA-256 verified offline) |
+| **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, bucket `roles/storage.objectAdmin` |
+| **Secrets** | Secret Manager (`crmhotep-482020`) | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
+
+### How to Access the API
+
+Every route (including `GET /` and `GET /readyz`) requires an `Authorization: Bearer <token>` header. Retrieve role-scoped tokens from Secret Manager on demand (never commit or paste plaintext tokens into logs):
+
+```bash
+export FA_URL="https://frenchadmin-api-349772428000.us-west1.run.app"
+
+READER_TOKEN="$(gcloud secrets versions access latest --secret=frenchadmin-token-reader --project=crmhotep-482020)"
+REVIEWER_TOKEN="$(gcloud secrets versions access latest --secret=frenchadmin-token-reviewer --project=crmhotep-482020)"
+ADMIN_TOKEN="$(gcloud secrets versions access latest --secret=frenchadmin-token-admin --project=crmhotep-482020)"
+```
+
+| Role Secret | Permitted Endpoints |
+|---|---|
+| `frenchadmin-token-reader` | `GET /readyz`, `GET /`, `GET /api/v1/corpora`, `GET /api/v1/health/corpus`, `POST /api/v1/search`, `POST /api/v1/search/debug`, `POST /api/v1/chat`, `GET /api/v1/documents/...`, `GET /api/v1/graph/neighborhood`, `GET /api/v1/reviews`, calculators/templates/audit endpoints (`403` on `/api/v1/dossiers`, `/api/v1/notes`, `/metrics`) |
+| `frenchadmin-token-reviewer` | All `reader` permissions + **all methods** (`GET`/`POST`/`PUT`/`DELETE`) on `/api/v1/dossiers` and `/api/v1/notes` + `POST /api/v1/reviews/{item_id}` + watchlist writes |
+| `frenchadmin-token-admin` | All `reviewer` permissions + `GET /metrics` |
+
+Quick `curl` verification commands:
+
+```bash
+# Readiness & schema check (use /readyz — Google Front End intercepts /healthz on *.run.app with 404)
+curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$FA_URL/readyz" | jq
+
+# Search (currently returns lexical_fts until a corpus is ingested & embedded with --activate)
+curl -sS -X POST "$FA_URL/api/v1/search" \
+  -H "Authorization: Bearer $READER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"taxe foncière","facts_date":"2025-06-01","limit":5}' | jq
+
+# Corpus health & freshness
+curl -sS -H "Authorization: Bearer $READER_TOKEN" "$FA_URL/api/v1/health/corpus" | jq
+
+# Private client dossiers (Reviewer+ required; Reader receives 403)
+curl -sS -H "Authorization: Bearer $REVIEWER_TOKEN" "$FA_URL/api/v1/dossiers" | jq
+
+# Confirm remote synthesis stays permanently disabled (410 Gone)
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST "$FA_URL/api/v1/synthesize" \
+  -H "Authorization: Bearer $READER_TOKEN" -H "Content-Type: application/json" -d '{}'
+
+# Prometheus metrics (Admin only)
+curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$FA_URL/metrics" | head -n 30
+
+# Clean up shell variables when finished
+unset READER_TOKEN REVIEWER_TOKEN ADMIN_TOKEN
+```
+
+### How to Access the Embedded Web UI
+
+Because strict RBAC gates `GET /` as well as `/api/v1/*`, opening `$FA_URL/` directly in a plain browser returns `401 Unauthorized`. Use one of two workflows:
+
+1. **Header-injecting proxy or browser extension (zero infrastructure change):** inject `Authorization: Bearer <token>` on requests to `frenchadmin-api-349772428000.us-west1.run.app`, open `$FA_URL/`, and optionally paste the same token into the UI's session-only token input (`sessionStorage`).
+2. **Managed browser login (optional future step):** put Identity-Aware Proxy (IAP) / an HTTPS Load Balancer or Caddy proxy in front of `frenchadmin-api` so users authenticate via SSO without manual headers.
+
+> **Important Cloud Run quirk:** Google Front End reserves paths ending in `/healthz` on `*.run.app` URLs and returns `404`. Always use `GET /readyz` (with a Bearer token) for health checks on the default Cloud Run URL.
+
+### Direct PostgreSQL Access (Admin / Debugging Only)
+
+`frenchadmin-pg` has **zero** public authorized networks — never open `0.0.0.0/0`. Connect locally via Cloud SQL Auth Proxy:
+
+```bash
+# Terminal 1: start local IAM-authenticated tunnel on 127.0.0.1:5433
+cloud-sql-proxy --port=5433 crmhotep-482020:us-west1:frenchadmin-pg
+
+# Terminal 2: connect using Secret Manager password
+PGPASSWORD="$(gcloud secrets versions access latest --secret=frenchadmin-pg-password --project=crmhotep-482020)" \
+  psql "postgres://frenchadmin@127.0.0.1:5433/frenchadmin?sslmode=disable"
+```
+
+### Rebuild, Redeploy, Logs & Rollback
+
+```bash
+# 1. Build & push via global Cloud Build pool (E2_HIGHCPU_8; ~3m48s)
+#    Note: do not pass --region=us-west1 (hits regional E2_HIGHCPU_8 quota).
+TAG="$(git -C /home/yawo/code/frenchadmin rev-parse --short HEAD)"
+gcloud builds submit /home/yawo/code/frenchadmin/rust \
+  --project=crmhotep-482020 \
+  --config=/home/yawo/code/frenchadmin/rust/cloudbuild.yaml \
+  --substitutions="_REGION=us-west1,_REPO=frenchadmin,_TAG=${TAG}"
+
+# 2. Update image tag in deploy/service.yaml and deploy
+gcloud run services replace /home/yawo/code/frenchadmin/rust/deploy/service.yaml \
+  --project=crmhotep-482020 --region=us-west1
+
+# 3. Tail runtime logs
+gcloud logging read \
+  'resource.type="cloud_run_revision" AND resource.labels.service_name="frenchadmin-api"' \
+  --project=crmhotep-482020 --limit=40 --order=desc \
+  --format='value(timestamp,labels.container_name,textPayload)'
+
+# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00002-nf8)
+gcloud run revisions list --service=frenchadmin-api --project=crmhotep-482020 --region=us-west1
+gcloud run services update-traffic frenchadmin-api \
+  --to-revisions=<PREV_REVISION>=100 --project=crmhotep-482020 --region=us-west1
+```
+
+### Remaining Operational Follow-Ups
+
+- **Ingest & embed a corpus** into `frenchadmin-pg` via a Cloud Run Job (mirroring [deploy/init-job.yaml](deploy/init-job.yaml) with `2 vCPU / 4 GiB` and the `/models` GCS FUSE mount) running `fetch` → `ingest --sha256 ... --allow-partial` → `crossref-index` → `embed --model-dir /models --activate` so `/api/v1/search` transitions from `lexical_fts` to `hybrid_rrf`.
+- **Alerts & billing budget:** configure a GCP Billing Budget alert and Cloud Monitoring alerts on HTTP `5xx`, Cloud SQL CPU/disk, and scheduled sync job failures.
+- **EU residency (optional):** migrate to `europe-west9` (Paris) or `europe-west1` (Belgium) before storing real GDPR-regulated client dossiers.
+
+### Verified Rollout Gotchas (Fixed in Repo Files)
+
+- `ort_sys 2.0.0-rc.15` requires `GLIBC_2.39` and `GLIBCXX_3.4.31`; [Dockerfile](Dockerfile) uses `rust:1.94-trixie` → `debian:trixie-slim` (Bookworm failed at link time).
+- Cloud Run does not support TCP `livenessProbe`; [deploy/service.yaml](deploy/service.yaml) uses TCP `startupProbe` on `8080`.
+- Cloud Run sidecar probes hit the container interface rather than `127.0.0.1`; `cloud-sql-proxy` stays bound to `127.0.0.1:5432` for PostgreSQL while exposing `--health-check --http-address=0.0.0.0 --http-port=9090` (`httpGet /readiness`).
+- [scripts/docker-entrypoint.sh](scripts/docker-entrypoint.sh) renders a transient `0600 /tmp/prod.toml` from `FRENCHADMIN_POSTGRES_URL` (no secrets baked into images or Git) and passes `--addr "0.0.0.0:${PORT:-8080}"`.
+
+---
+
 ## Documentation & Spec Index
 
 ### Project & Cutover Docs
+- [GCP.md](GCP.md) — Live GCP Cloud Run + Cloud SQL PG17 deployment record, access, runbook & rollout fixes
 - [CUTOVER_PLAN.md](CUTOVER_PLAN.md) — 7-step cutover tracker, verified metrics & remaining human/disk-gated items
 - [FRONTEND_DECISION.md](FRONTEND_DECISION.md) — Embedded UI vs legacy React SPA decision, RBAC & TLS 1.3 requirements
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — Apache-2.0, Etalab Open Licence 2.0 attribution & model/crate licenses
