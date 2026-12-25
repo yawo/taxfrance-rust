@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod bofip;
+pub mod ext_corpora;
 pub mod jade;
 
 pub use bofip::{BOFIP_NORMALIZER_VERSION, parse_bofip_member};
@@ -18,6 +19,7 @@ pub use chunker::{
     ChunkSpec, LEGAL_CHUNKER_VERSION, LEGAL_SEPARATORS, M0_CHUNKER_VERSION, chunk_ranges,
     chunk_ranges_legal, chunk_unit,
 };
+pub use ext_corpora::{ExtCorpus, ExtDocumentRecord, ExtParseError, parse_ext_json};
 pub use jade::{JADE_NORMALIZER_VERSION, parse_jade_member};
 pub use legi::{LEGI_NORMALIZER_VERSION, SourceLink, VersionLink, parse_legi_member};
 pub use limits::ParseLimits;

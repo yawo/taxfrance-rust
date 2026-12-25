@@ -648,6 +648,307 @@ impl AppStore {
             )),
         }
     }
+
+    // ---- Practitioner expansion methods (#2, #3, #5, #11-#14) ----
+
+    pub async fn incoming_citations(
+        &self,
+        target_entity_id: String,
+        facts_date: Option<NaiveDate>,
+        limit: usize,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::BacklinkRow>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || {
+                    s.incoming_citations(&target_entity_id, facts_date, limit)
+                })
+                .await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .incoming_citations(&target_entity_id, facts_date, limit)
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::BacklinkRow {
+                    edge_id: r.edge_id,
+                    source_entity_id: r.source_entity_id,
+                    source_corpus: r.source_corpus,
+                    source_id: r.source_id,
+                    source_title: r.source_title,
+                    relation_kind: r.relation_kind,
+                    evidence_kind: r.evidence_kind,
+                    valid_from: r.valid_from,
+                    valid_to: r.valid_to,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn lookup_documents(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::LookupMatch>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.lookup_documents(&query, limit)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .lookup_documents(&query, limit)
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::LookupMatch {
+                    kind: r.kind,
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    title: r.title,
+                    canonical_uri: r.canonical_uri,
+                    opposable_l80a: r.opposable_l80a,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn list_watchlists(
+        &self,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::WatchlistEntry>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.list_watchlists()).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .list_watchlists()
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::WatchlistEntry {
+                    watch_id: r.watch_id,
+                    kind: r.kind,
+                    pattern: r.pattern,
+                    label: r.label,
+                    created_at: r.created_at,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn add_watchlist(
+        &self,
+        kind: String,
+        pattern: String,
+        label: String,
+    ) -> Result<frenchadmin_store_sqlite::practitioner::WatchlistEntry, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.add_watchlist(&kind, &pattern, &label)).await?)
+            }
+            Self::Postgres(pg) => {
+                let r = pg.add_watchlist(&kind, &pattern, &label).await?;
+                Ok(frenchadmin_store_sqlite::practitioner::WatchlistEntry {
+                    watch_id: r.watch_id,
+                    kind: r.kind,
+                    pattern: r.pattern,
+                    label: r.label,
+                    created_at: r.created_at,
+                })
+            }
+        }
+    }
+
+    pub async fn delete_watchlist(&self, watch_id: String) -> Result<bool, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.delete_watchlist(&watch_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.delete_watchlist(&watch_id).await?),
+        }
+    }
+
+    pub async fn watch_diff(
+        &self,
+        since_run_id: Option<String>,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::WatchDiffItem>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.watch_diff(since_run_id.as_deref())).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .watch_diff(since_run_id.as_deref())
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::WatchDiffItem {
+                    watch_id: r.watch_id,
+                    label: r.label,
+                    pattern: r.pattern,
+                    match_reason: r.match_reason,
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    title: r.title,
+                    observed_at: r.observed_at,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn put_ext_documents(
+        &self,
+        records: Vec<frenchadmin_parser::ExtDocumentRecord>,
+    ) -> Result<usize, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.put_ext_documents(&records)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.put_ext_documents(&records).await?),
+        }
+    }
+
+    pub async fn search_ext_documents(
+        &self,
+        query: String,
+        corpus_filter: Option<frenchadmin_parser::ExtCorpus>,
+        limit: usize,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::ExtSearchHit>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(
+                    blocking_sqlite(move || s.search_ext_documents(&query, corpus_filter, limit))
+                        .await?,
+                )
+            }
+            Self::Postgres(pg) => Ok(pg
+                .search_ext_documents(&query, corpus_filter, limit)
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::ExtSearchHit {
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    title: r.title,
+                    snippet: r.snippet,
+                    publication_date: r.publication_date,
+                    valid_from: r.valid_from,
+                    valid_to: r.valid_to,
+                    canonical_uri: r.canonical_uri,
+                    opposable_l80a: r.opposable_l80a,
+                    license_id: r.license_id,
+                    content_digest: r.content_digest,
+                    metadata: r.metadata,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn get_ext_document(
+        &self,
+        corpus: frenchadmin_parser::ExtCorpus,
+        source_id: String,
+    ) -> Result<Option<frenchadmin_store_sqlite::practitioner::ExtSearchHit>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.get_ext_document(corpus, &source_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.get_ext_document(corpus, &source_id).await?.map(|r| {
+                frenchadmin_store_sqlite::practitioner::ExtSearchHit {
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    title: r.title,
+                    snippet: r.snippet,
+                    publication_date: r.publication_date,
+                    valid_from: r.valid_from,
+                    valid_to: r.valid_to,
+                    canonical_uri: r.canonical_uri,
+                    opposable_l80a: r.opposable_l80a,
+                    license_id: r.license_id,
+                    content_digest: r.content_digest,
+                    metadata: r.metadata,
+                }
+            })),
+        }
+    }
+
+    pub async fn list_ext_counts(&self) -> Result<Vec<(String, i64)>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.list_ext_counts()).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.list_ext_counts().await?),
+        }
+    }
+
+    pub async fn list_cabinet_notes(
+        &self,
+        entity_id: Option<String>,
+    ) -> Result<Vec<frenchadmin_store_sqlite::practitioner::CabinetNote>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.list_cabinet_notes(entity_id.as_deref())).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .list_cabinet_notes(entity_id.as_deref())
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::practitioner::CabinetNote {
+                    note_id: r.note_id,
+                    entity_id: r.entity_id,
+                    author: r.author,
+                    body: r.body,
+                    tags: r.tags,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn add_cabinet_note(
+        &self,
+        entity_id: String,
+        author: String,
+        body: String,
+        tags: Vec<String>,
+    ) -> Result<frenchadmin_store_sqlite::practitioner::CabinetNote, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(
+                    blocking_sqlite(move || s.add_cabinet_note(&entity_id, &author, &body, &tags))
+                        .await?,
+                )
+            }
+            Self::Postgres(pg) => {
+                let r = pg
+                    .add_cabinet_note(&entity_id, &author, &body, &tags)
+                    .await?;
+                Ok(frenchadmin_store_sqlite::practitioner::CabinetNote {
+                    note_id: r.note_id,
+                    entity_id: r.entity_id,
+                    author: r.author,
+                    body: r.body,
+                    tags: r.tags,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+            }
+        }
+    }
+
+    pub async fn delete_cabinet_note(&self, note_id: String) -> Result<bool, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.delete_cabinet_note(&note_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.delete_cabinet_note(&note_id).await?),
+        }
+    }
 }
 
 fn pg_hit_to_record(h: frenchadmin_store_postgres::extensions::PgSearchHitFull) -> SearchHitRecord {

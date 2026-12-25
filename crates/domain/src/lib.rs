@@ -1,10 +1,14 @@
 //! Typed legal domain: identities, temporal semantics, canonical records and
 //! content-addressed digests.
 
+pub mod calculators;
+pub mod diff;
 pub mod digest;
 pub mod ids;
 pub mod model;
 pub mod temporal;
+
+pub use diff::{DiffLine, DiffStats, DiffTag, VersionDiff, diff_text};
 
 pub use digest::{CanonicalHasher, Sha256Digest};
 pub use ids::{

@@ -621,12 +621,133 @@ fn match_external(s: &str) -> Option<(usize, ExternalRefKind, String)> {
             return Some((end, ExternalRefKind::TaxTreaty, s[..end].trim().to_owned()));
         }
     }
+    // BOFiP doctrine identifiers (e.g., BOI-IS-BASE-10-10)
+    if s.starts_with("BOI-") {
+        let len = scan_bofip_identifier(s);
+        if len >= 7 {
+            let ident = s[..len].trim_end_matches(['-', '.']).to_owned();
+            if ident.matches('-').count() >= 2 {
+                return Some((ident.len(), ExternalRefKind::BofipRef, ident));
+            }
+        }
+    }
+    // Rescrit public identifiers (e.g., RES N°2024/12, RES N° 2019/01)
+    if lower.starts_with("res n°")
+        || lower.starts_with("res n° ")
+        || lower.starts_with("rescrit n°")
+    {
+        let len = scan_case_or_res_identifier(s);
+        if len > 0 {
+            let ident = s[..len].trim().to_owned();
+            return Some((len, ExternalRefKind::Rescrit, ident));
+        }
+    }
+    // Lois / décrets with numeric ID (e.g., loi n° 2024-1234, décret n° 2025-123)
+    if lower.starts_with("loi n°")
+        || lower.starts_with("décret n°")
+        || lower.starts_with("decret n°")
+    {
+        let prefix_len = if lower.starts_with("loi") {
+            "loi n°".len()
+        } else if lower.starts_with("décret") {
+            "décret n°".len()
+        } else {
+            "decret n°".len()
+        };
+        let mut cursor = prefix_len + skip_ws(s, prefix_len);
+        let start_num = cursor;
+        while cursor < s.len() {
+            let ch = s[cursor..].chars().next().unwrap();
+            if ch.is_ascii_digit() || ch == '-' {
+                cursor += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let num = &s[start_num..cursor];
+        if num.contains('-') && num.chars().filter(|c| c.is_ascii_digit()).count() >= 5 {
+            let ident = s[..cursor].trim().to_owned();
+            return Some((cursor, ExternalRefKind::FinanceLaw, ident));
+        }
+    }
+    // Administrative case law (e.g., CE, 9e-10e ch., 12 juin 2024, n° 471234; CAA Paris n° 22PA01234)
+    if let Some((end, ident)) = match_admin_case_law(s) {
+        return Some((end, ExternalRefKind::AdminCaseLaw, ident));
+    }
     for treaty in ["TFUE", "TUE", "CEDH"] {
         if s.starts_with(treaty) && is_word_end(s, treaty.len()) {
             return Some((treaty.len(), ExternalRefKind::Treaty, treaty.to_owned()));
         }
     }
     None
+}
+
+fn scan_bofip_identifier(s: &str) -> usize {
+    let mut len = 0usize;
+    for ch in s.chars() {
+        if ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-' {
+            len += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    len
+}
+
+fn scan_case_or_res_identifier(s: &str) -> usize {
+    let Some(idx) = s.find('°') else {
+        return 0;
+    };
+    let after_deg = idx + '°'.len_utf8();
+    let mut cursor = after_deg + skip_ws(s, after_deg);
+    let start_num = cursor;
+    while cursor < s.len() {
+        let ch = s[cursor..].chars().next().unwrap();
+        if ch.is_ascii_alphanumeric() || matches!(ch, '/' | '-') {
+            cursor += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if s[start_num..cursor].chars().any(|c| c.is_ascii_digit()) {
+        cursor
+    } else {
+        0
+    }
+}
+
+fn match_admin_case_law(s: &str) -> Option<(usize, String)> {
+    let court_ok = (s.starts_with("CE,") || s.starts_with("CE "))
+        || s.starts_with("CAA ")
+        || s.starts_with("TA ");
+    if !court_ok {
+        return None;
+    }
+    // Look within a bounded window of 96 bytes for `n° <digits>`.
+    let mut limit = s.len().min(96);
+    while !s.is_char_boundary(limit) {
+        limit -= 1;
+    }
+    let window = &s[..limit];
+    let n_pos = window.find("n°").or_else(|| window.find("N°"))?;
+    let n_end = n_pos + "n°".len();
+    let after_deg = n_end + skip_ws(window, n_end);
+    let mut cursor = after_deg;
+    while cursor < window.len() {
+        let ch = window[cursor..].chars().next().unwrap();
+        if ch.is_ascii_alphanumeric() || ch == '-' {
+            cursor += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let docket = &window[after_deg..cursor];
+    let digits = docket.chars().filter(|c| c.is_ascii_digit()).count();
+    if digits >= 5 {
+        Some((cursor, s[..cursor].trim().to_owned()))
+    } else {
+        None
+    }
 }
 
 fn scan_external_identifier(s: &str, start: usize) -> usize {
@@ -821,5 +942,43 @@ mod tests {
                 assert!(m.span.slice(case).is_some(), "invalid span for {case:?}");
             }
         }
+    }
+
+    #[test]
+    fn extracts_bofip_caselaw_rescrit_and_finance_law() {
+        let text = "Voir BOI-IS-BASE-10-10, RES N°2024/12, loi n° 2024-1234 et CE, 9e-10e ch., 12 juin 2024, n° 471234.";
+        let mentions = extract_mentions(text, None, None, &[], false);
+        let has = |kind: ExternalRefKind, needle: &str| {
+            mentions.iter().any(|m| matches!(&m.expression, ParsedExpression::External { external_kind, identifier } if *external_kind == kind && identifier.contains(needle)))
+        };
+        assert!(
+            has(ExternalRefKind::BofipRef, "BOI-IS-BASE-10-10"),
+            "mentions={mentions:?}"
+        );
+        assert!(
+            has(ExternalRefKind::Rescrit, "2024/12"),
+            "mentions={mentions:?}"
+        );
+        assert!(
+            has(ExternalRefKind::FinanceLaw, "2024-1234"),
+            "mentions={mentions:?}"
+        );
+        assert!(
+            has(ExternalRefKind::AdminCaseLaw, "471234"),
+            "mentions={mentions:?}"
+        );
+        assert!(
+            crate::model::external_official_url(ExternalRefKind::BofipRef, "BOI-IS-BASE-10-10")
+                .unwrap()
+                .contains("bofip.impots.gouv.fr")
+        );
+        assert!(
+            crate::model::external_official_url(
+                ExternalRefKind::EuDirective,
+                "directive 2006/112/CE"
+            )
+            .unwrap()
+            .contains("eur-lex.europa.eu")
+        );
     }
 }

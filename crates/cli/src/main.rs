@@ -106,6 +106,134 @@ enum Command {
     },
     /// Compute dense + sparse embeddings for unembedded chunks using a local ONNX model.
     Embed(EmbedArgs),
+    /// Automated veille fiscale watchlists and delta checks.
+    Watch {
+        #[command(subcommand)]
+        command: WatchCommand,
+    },
+    /// Versioned CGI-cited French tax calculators and échéancier fiscal.
+    Calc {
+        #[command(subcommand)]
+        command: CalcCommand,
+    },
+    /// Ingest supplementary Open Licence 2.0 corpora (rep_min, convention_fiscale, judilibre_cass).
+    IngestExt {
+        #[arg(long)]
+        corpus: String,
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Incremental pipeline: ingest -> crossref-index -> optional embed -> watch diff.
+    Sync(SyncArgs),
+}
+
+#[derive(Debug, Subcommand)]
+enum WatchCommand {
+    /// List configured watchlist rules.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a watchlist rule (`entity`, `bofip_series`, or `keyword`).
+    Add {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        pattern: String,
+        #[arg(long, default_value = "")]
+        label: String,
+    },
+    /// Remove a watchlist rule by ID.
+    Remove { watch_id: String },
+    /// Report documents matching configured watchlists (optionally since a run ID).
+    Diff {
+        #[arg(long)]
+        since_run_id: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CalcCommand {
+    /// Progressive income tax (barème IR 2026 / revenus 2025).
+    Ir {
+        #[arg(long)]
+        income: f64,
+        #[arg(long, default_value_t = 1.0)]
+        parts: f64,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// Corporate tax PME reduced rate (15% up to 42 500 €, 25% above).
+    Is {
+        #[arg(long)]
+        profit: f64,
+        #[arg(long)]
+        turnover: f64,
+        #[arg(long, default_value_t = true)]
+        owned_75pct: bool,
+        #[arg(long, default_value_t = true)]
+        capital_paid: bool,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// VAT small-business exemption check (franchise en base TVA).
+    Tva {
+        #[arg(long, default_value = "services_bic")]
+        activity: String,
+        #[arg(long)]
+        ca_n1: f64,
+        #[arg(long)]
+        ca_n: f64,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// Micro-BIC / Micro-BNC eligibility & abatement.
+    Micro {
+        #[arg(long, default_value = "liberale_bnc")]
+        activity: String,
+        #[arg(long)]
+        turnover: f64,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// Compare PFU (flat tax) vs progressive scale with 40% dividend abatement.
+    Pfu {
+        #[arg(long)]
+        dividend: f64,
+        #[arg(long, default_value_t = 0.30)]
+        marginal_ir: f64,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// Recurring business tax calendar (échéancier fiscal).
+    Calendar {
+        #[arg(long)]
+        regime: Option<String>,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+struct SyncArgs {
+    #[arg(long, default_value = "legi", value_parser = parse_corpus)]
+    corpus: Corpus,
+    #[arg(long)]
+    archive: PathBuf,
+    #[arg(long)]
+    sha256: Option<String>,
+    #[arg(long)]
+    allow_partial: bool,
+    #[arg(long)]
+    model_dir: Option<PathBuf>,
+    #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
+    space_id: String,
+    #[arg(long)]
+    run_watch: bool,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1023,6 +1151,294 @@ async fn run() -> Result<()> {
                     total_vectors,
                     total_sparse,
                     elapsed_ms
+                );
+            }
+        }
+        Command::Watch { command } => {
+            let store = open_app_store(&config, &db).await?;
+            match command {
+                WatchCommand::List { json } => {
+                    let items = store.list_watchlists().await?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&items)?);
+                    } else if items.is_empty() {
+                        println!("no watchlists configured");
+                    } else {
+                        for w in items {
+                            println!("{} [{}] {} ({})", w.watch_id, w.kind, w.pattern, w.label);
+                        }
+                    }
+                }
+                WatchCommand::Add {
+                    kind,
+                    pattern,
+                    label,
+                } => {
+                    let entry = store.add_watchlist(kind, pattern, label).await?;
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                }
+                WatchCommand::Remove { watch_id } => {
+                    let deleted = store.delete_watchlist(watch_id).await?;
+                    println!("{}", json!({ "deleted": deleted }));
+                }
+                WatchCommand::Diff { since_run_id, json } => {
+                    let matches = store.watch_diff(since_run_id).await?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&matches)?);
+                    } else {
+                        println!("{} watchlist match(es)", matches.len());
+                        for m in matches {
+                            println!(
+                                "  [{}] {}:{} — {}",
+                                m.label,
+                                m.corpus,
+                                m.source_id,
+                                m.title.as_deref().unwrap_or("")
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Command::Calc { command } => {
+            use frenchadmin_domain::calculators::*;
+            let parse_activity = |s: &str| -> anyhow::Result<ActivityKind> {
+                match s.to_ascii_lowercase().as_str() {
+                    "vente" | "vente_marchandises" => Ok(ActivityKind::VenteMarchandises),
+                    "services_bic" | "bic" => Ok(ActivityKind::ServicesBic),
+                    "liberale_bnc" | "bnc" => Ok(ActivityKind::LiberaleBnc),
+                    other => anyhow::bail!(
+                        "unknown activity {other:?}; expected vente_marchandises, services_bic, or liberale_bnc"
+                    ),
+                }
+            };
+            let out = match command {
+                CalcCommand::Ir {
+                    income,
+                    parts,
+                    year,
+                } => serde_json::to_value(
+                    calculate_ir(&IrRequest {
+                        net_taxable_income_eur: income,
+                        parts,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Is {
+                    profit,
+                    turnover,
+                    owned_75pct,
+                    capital_paid,
+                    year,
+                } => serde_json::to_value(
+                    calculate_is(&IsRequest {
+                        fiscal_profit_eur: profit,
+                        turnover_ht_eur: turnover,
+                        owned_75pct_by_individuals: owned_75pct,
+                        capital_fully_paid: capital_paid,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Tva {
+                    activity,
+                    ca_n1,
+                    ca_n,
+                    year,
+                } => serde_json::to_value(
+                    check_tva_franchise(&TvaFranchiseRequest {
+                        activity: parse_activity(&activity)?,
+                        turnover_n_minus_1_eur: ca_n1,
+                        turnover_n_eur: ca_n,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Micro {
+                    activity,
+                    turnover,
+                    year,
+                } => serde_json::to_value(
+                    calculate_micro(&MicroRequest {
+                        activity: parse_activity(&activity)?,
+                        annual_turnover_eur: turnover,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Pfu {
+                    dividend,
+                    marginal_ir,
+                    year,
+                } => serde_json::to_value(
+                    compare_pfu_vs_bareme(&PfuVsBaremeRequest {
+                        gross_dividend_eur: dividend,
+                        marginal_ir_rate: marginal_ir,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Calendar { regime } => {
+                    serde_json::to_value(tax_calendar(regime.as_deref()))?
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Command::IngestExt {
+            corpus,
+            input,
+            json,
+        } => {
+            let ext_corpus: frenchadmin_parser::ExtCorpus =
+                corpus.parse().map_err(|e: String| anyhow::anyhow!(e))?;
+            let bytes = std::fs::read(&input)
+                .with_context(|| format!("reading supplementary input {}", input.display()))?;
+            let records = frenchadmin_parser::parse_ext_json(ext_corpus, &bytes)
+                .map_err(|e| anyhow::anyhow!("parsing {}: {e}", ext_corpus.as_str()))?;
+            let store = open_app_store(&config, &db).await?;
+            let count = store.put_ext_documents(records).await?;
+            let report = json!({
+                "backend": store.backend_name(),
+                "corpus": ext_corpus.as_str(),
+                "ingested": count,
+                "license_id": ext_corpus.license_id(),
+            });
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "ingest-ext complete ({}): {} {} record(s) indexed",
+                    store.backend_name(),
+                    count,
+                    ext_corpus.as_str()
+                );
+            }
+        }
+        Command::Sync(args) => {
+            let store = open_app_store(&config, &db).await?;
+            let started = std::time::Instant::now();
+            // Step 1: Ingest delta archive.
+            let expected_sha256 = args.sha256.as_deref().map(parse_sha256).transpose()?;
+            let request = IngestRequest {
+                corpus: args.corpus,
+                path: args.archive.clone(),
+                source_url: None,
+                license_id: "etalab-2.0".to_owned(),
+                source_key: None,
+                expected_sha256,
+                expected_md5: None,
+                source_published_at: None,
+                artifact_dir: config.storage.artifact_dir.clone(),
+                resume: false,
+                chunk_spec: ChunkSpec::default(),
+                settings: IngestSettings {
+                    archive_limits: config.ingest.archive.clone(),
+                    parse_limits: config.ingest.parse.clone(),
+                    allow_partial_generation: args.allow_partial
+                        || config.ingest.allow_partial_generation,
+                    require_checksum: config.ingest.require_checksum,
+                },
+            };
+            let ingest_summary = match &store {
+                AppStore::Sqlite(sqlite) => {
+                    let svc = IngestService::new(sqlite.clone());
+                    let r = svc.ingest_archive(&request)?;
+                    json!({
+                        "documents": r.documents,
+                        "chunks": r.chunks,
+                        "quarantined": r.failures.len(),
+                        "run_id": r.run_id,
+                    })
+                }
+                AppStore::Postgres(pg) => ingest_to_postgres(pg, &request, true).await?,
+            };
+            // Step 2: Re-index cross-references.
+            let xreport = store
+                .index_cross_references(frenchadmin_crossref::ResolutionPolicy::default())
+                .await?;
+            // Step 3: Optional incremental embeddings if --model-dir supplied.
+            let mut embedded_chunks = 0usize;
+            if let Some(model_dir) = args.model_dir.as_deref() {
+                let (model_path, tokenizer_path) =
+                    resolve_model_paths(Some(model_dir), None, None)?;
+                let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
+                    space_id: args.space_id.clone(),
+                    model_name: "gpahal/bge-m3-onnx-int8".to_owned(),
+                    model_revision: "local".to_owned(),
+                    model_path,
+                    tokenizer_path,
+                    expected_model_sha256: None,
+                    expected_tokenizer_sha256: None,
+                    chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
+                    max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
+                };
+                let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
+                    .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
+                let space = frenchadmin_retrieval::Embedder::space(&embedder).clone();
+                store.put_embedding_space(&space).await?;
+                loop {
+                    let chunks = store.list_unembedded_chunks(&args.space_id, 32).await?;
+                    if chunks.is_empty() {
+                        break;
+                    }
+                    let inputs: Vec<frenchadmin_retrieval::EmbeddingInput> = chunks
+                        .iter()
+                        .filter_map(|c| {
+                            let id = uuid::Uuid::parse_str(&c.chunk_id).ok()?;
+                            Some(frenchadmin_retrieval::EmbeddingInput {
+                                chunk_id: frenchadmin_domain::ChunkId(id),
+                                text: c.text.clone(),
+                            })
+                        })
+                        .collect();
+                    let outputs = frenchadmin_retrieval::Embedder::embed(&embedder, &inputs)
+                        .map_err(|e| anyhow::anyhow!("embedding batch failed: {e}"))?;
+                    let bundle: Vec<frenchadmin_store_sqlite::extensions::EmbeddingBundleItem> =
+                        outputs
+                            .into_iter()
+                            .map(|o| (o.chunk_id.to_string(), o.dense, o.sparse))
+                            .collect();
+                    embedded_chunks += bundle.len();
+                    store.put_embedding_batch(&args.space_id, bundle).await?;
+                }
+                store
+                    .set_embedding_space_state(
+                        &args.space_id,
+                        frenchadmin_retrieval::EmbeddingSpaceState::Active,
+                    )
+                    .await?;
+            }
+            // Step 4: Optional watchlist diff.
+            let watch_matches = if args.run_watch {
+                store.watch_diff(None).await?.len()
+            } else {
+                0
+            };
+            let report = json!({
+                "backend": store.backend_name(),
+                "corpus": args.corpus.as_str(),
+                "ingest": ingest_summary,
+                "crossref": {
+                    "mentions_extracted": xreport.mentions_extracted,
+                    "mentions_resolved": xreport.mentions_resolved,
+                    "edges_written": xreport.metadata_edges_written + xreport.mention_edges_written,
+                },
+                "embedded_chunks": embedded_chunks,
+                "watch_matches": watch_matches,
+                "elapsed_ms": started.elapsed().as_millis() as u64,
+            });
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!(
+                    "sync complete ({}): {} · xrefs {} resolved · +{} embeddings · {} watch match(es) · {}ms",
+                    store.backend_name(),
+                    args.corpus.as_str(),
+                    xreport.mentions_resolved,
+                    embedded_chunks,
+                    watch_matches,
+                    started.elapsed().as_millis()
                 );
             }
         }

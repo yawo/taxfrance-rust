@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub mod mcp;
+pub mod routes_practitioner;
 pub mod routes_v1;
 pub mod store;
 
@@ -158,6 +159,61 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/documents/{corpus}/{source_id}/versions",
             get(document_versions),
         )
+        .route(
+            "/api/v1/documents/{corpus}/{source_id}/diff",
+            get(routes_practitioner::document_diff),
+        )
+        .route(
+            "/api/v1/documents/{corpus}/{source_id}/backlinks",
+            get(routes_practitioner::document_backlinks),
+        )
+        .route("/api/v1/lookup", get(routes_practitioner::lookup))
+        .route(
+            "/api/v1/export",
+            post(routes_practitioner::export_evidence_pack),
+        )
+        .route(
+            "/api/v1/watchlists",
+            get(routes_practitioner::list_watchlists).post(routes_practitioner::create_watchlist),
+        )
+        .route(
+            "/api/v1/watchlists/diff",
+            get(routes_practitioner::watch_diff),
+        )
+        .route(
+            "/api/v1/watchlists/{watch_id}",
+            axum::routing::delete(routes_practitioner::delete_watchlist),
+        )
+        .route(
+            "/api/v1/calculators",
+            get(routes_practitioner::list_calculators),
+        )
+        .route(
+            "/api/v1/calculators/{kind}",
+            post(routes_practitioner::run_calculator),
+        )
+        .route("/api/v1/calendar", get(routes_practitioner::calendar))
+        .route(
+            "/api/v1/ext-corpora",
+            get(routes_practitioner::list_ext_corpora),
+        )
+        .route(
+            "/api/v1/ext-corpora/search",
+            get(routes_practitioner::search_ext_corpora),
+        )
+        .route(
+            "/api/v1/ext-corpora/{corpus}/{source_id}",
+            get(routes_practitioner::get_ext_document),
+        )
+        .route(
+            "/api/v1/notes",
+            get(routes_practitioner::list_notes).post(routes_practitioner::create_note),
+        )
+        .route(
+            "/api/v1/notes/{id}",
+            get(routes_practitioner::list_notes_for_entity)
+                .delete(routes_practitioner::delete_note),
+        )
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
 }
@@ -165,7 +221,13 @@ pub fn router(state: AppState) -> Router {
 fn required_role(method: &axum::http::Method, path: &str) -> Role {
     if path == "/metrics" {
         Role::Admin
-    } else if method == axum::http::Method::POST && path.starts_with("/api/v1/reviews/") {
+    } else if matches!(
+        method,
+        &axum::http::Method::POST | &axum::http::Method::DELETE
+    ) && (path.starts_with("/api/v1/reviews/")
+        || path.starts_with("/api/v1/notes")
+        || path.starts_with("/api/v1/watchlists"))
+    {
         Role::Reviewer
     } else {
         Role::Reader
@@ -299,6 +361,8 @@ pub(crate) struct SearchRequest {
     limit: Option<usize>,
     #[serde(default)]
     facts_date: Option<String>,
+    #[serde(default)]
+    facets: Option<frenchadmin_retrieval::SearchFacets>,
 }
 
 #[derive(Debug, Serialize)]
@@ -616,7 +680,24 @@ async fn search(
         _ => None,
     };
 
-    let outcome = run_hybrid_search(&state, &query, limit, facts_date).await?;
+    let fetch_limit = if request.facets.as_ref().is_some_and(|f| !f.is_empty()) {
+        (limit * 4).clamp(limit, 50)
+    } else {
+        limit
+    };
+    let mut outcome = run_hybrid_search(&state, &query, fetch_limit, facts_date).await?;
+    if let Some(ref facets) = request.facets
+        && !facets.is_empty()
+    {
+        outcome.hits.retain(|(hit, _)| {
+            facets.matches(
+                hit.document.corpus.as_str(),
+                &hit.version.raw_metadata,
+                &hit.chunk.text,
+            )
+        });
+        outcome.hits.truncate(limit);
+    }
 
     Ok(Json(SearchResponse {
         query,

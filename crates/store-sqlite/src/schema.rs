@@ -5,7 +5,7 @@
 //! provides the dev lexical index with an explicit non-French-stemming
 //! tokenizer.
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 pub const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -375,4 +375,53 @@ CREATE TABLE IF NOT EXISTS audit_log (
   after_digest TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Practitioner expansion: watchlists, supplementary corpora, and strictly isolated private cabinet notes.
+CREATE TABLE IF NOT EXISTS watchlist_entry (
+  watch_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('entity','bofip_series','keyword')),
+  pattern TEXT NOT NULL,
+  label TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(kind, pattern)
+);
+
+CREATE TABLE IF NOT EXISTS supplementary_document (
+  corpus TEXT NOT NULL CHECK(corpus IN ('rep_min','convention_fiscale','judilibre_cass')),
+  source_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body_text TEXT NOT NULL,
+  publication_date TEXT,
+  valid_from TEXT,
+  valid_to TEXT,
+  canonical_uri TEXT,
+  opposable_l80a INTEGER NOT NULL DEFAULT 0,
+  license_id TEXT NOT NULL,
+  content_digest TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  ingested_at TEXT NOT NULL,
+  PRIMARY KEY(corpus, source_id)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS supplementary_fts USING fts5(
+  corpus UNINDEXED,
+  source_id UNINDEXED,
+  title,
+  body,
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+-- STRICT PRIVACY BOUNDARY: private cabinet notes are local-only and must NEVER
+-- be joined into public corpus search, ingest, crossref, or hosted Jev requests.
+CREATE TABLE IF NOT EXISTS cabinet_note (
+  note_id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  author TEXT NOT NULL,
+  body TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cabinet_note_entity
+  ON cabinet_note(entity_id, updated_at);
 "#;

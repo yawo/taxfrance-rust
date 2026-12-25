@@ -48,7 +48,24 @@ pub(crate) async fn search_debug(
         Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
         _ => None,
     };
-    let outcome = crate::run_hybrid_search(&state, &raw_query, limit, facts_date).await?;
+    let fetch_limit = if request.facets.as_ref().is_some_and(|f| !f.is_empty()) {
+        (limit * 4).clamp(limit, 50)
+    } else {
+        limit
+    };
+    let mut outcome = crate::run_hybrid_search(&state, &raw_query, fetch_limit, facts_date).await?;
+    if let Some(ref facets) = request.facets
+        && !facets.is_empty()
+    {
+        outcome.hits.retain(|(hit, _)| {
+            facets.matches(
+                hit.document.corpus.as_str(),
+                &hit.version.raw_metadata,
+                &hit.chunk.text,
+            )
+        });
+        outcome.hits.truncate(limit);
+    }
     let debug_hits: Vec<Value> = outcome
         .hits
         .into_iter()

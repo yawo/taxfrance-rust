@@ -64,6 +64,48 @@ pub enum ExternalRefKind {
     Treaty,
     TaxTreaty,
     ForeignCode,
+    BofipRef,
+    AdminCaseLaw,
+    Rescrit,
+    FinanceLaw,
+}
+
+/// Build an official public reference URL for a parsed external citation.
+pub fn external_official_url(kind: ExternalRefKind, identifier: &str) -> Option<String> {
+    let trimmed = identifier.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let encoded: String = trimmed
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            b' ' => "+".to_owned(),
+            other => format!("%{other:02X}"),
+        })
+        .collect();
+    match kind {
+        ExternalRefKind::BofipRef => Some(format!(
+            "https://bofip.impots.gouv.fr/bofip/search?q={encoded}"
+        )),
+        ExternalRefKind::EuDirective | ExternalRefKind::EuRegulation => Some(format!(
+            "https://eur-lex.europa.eu/search.html?scope=EURLEX&text={encoded}&type=quick"
+        )),
+        ExternalRefKind::AdminCaseLaw => Some(format!(
+            "https://www.legifrance.gouv.fr/search/cetat?tab_selection=cetat&searchField=ALL&query={encoded}"
+        )),
+        ExternalRefKind::FinanceLaw => Some(format!(
+            "https://www.legifrance.gouv.fr/search/all?tab_selection=all&query={encoded}"
+        )),
+        ExternalRefKind::Rescrit => Some(format!(
+            "https://bofip.impots.gouv.fr/bofip/search?q={encoded}"
+        )),
+        ExternalRefKind::TaxTreaty | ExternalRefKind::Treaty | ExternalRefKind::ForeignCode => {
+            Some(format!(
+                "https://www.impots.gouv.fr/recherche?search_api_fulltext={encoded}"
+            ))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

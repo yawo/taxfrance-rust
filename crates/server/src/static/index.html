@@ -259,6 +259,8 @@
         <button role="tab" id="t-reviews" aria-controls="tab-reviews" aria-selected="false" data-tab="reviews" tabindex="-1">Revue humaine</button>
         <button role="tab" id="t-decisions" aria-controls="tab-decisions" aria-selected="false" data-tab="decisions" tabindex="-1">Décisions</button>
         <button role="tab" id="t-corpora" aria-controls="tab-corpora" aria-selected="false" data-tab="corpora" tabindex="-1">Corpus &amp; métriques</button>
+        <button role="tab" id="t-tools" aria-controls="tab-tools" aria-selected="false" data-tab="tools" tabindex="-1">Outils &amp; Veille</button>
+        <button type="button" class="secondary" id="open-jump" title="Accès direct citation (Ctrl+K)" style="margin-left:auto;font-size:.8rem">Ctrl+K</button>
       </nav>
     </div>
   </header>
@@ -279,6 +281,15 @@
             <label><input type="checkbox" name="s-corpus" value="bofip" checked> <span class="badge bofip">bofip</span></label>
             <label><input type="checkbox" name="s-corpus" value="jade" checked> <span class="badge jade">jade</span></label>
           </div>
+          <details style="margin-top:.55rem">
+            <summary class="muted" style="cursor:pointer">Facettes jurisprudence (CE / CAA / Lebon / solution)</summary>
+            <div class="row" style="margin-top:.45rem;flex-wrap:wrap;gap:.45rem">
+              <input id="f-jur" placeholder="Juridiction (ex. Conseil d'État)">
+              <input id="f-form" placeholder="Formation (ex. Plénière)">
+              <input id="f-pub" placeholder="Lebon (A / B / C)" style="width:120px">
+              <input id="f-out" placeholder="Solution (rejet / annulation)">
+            </div>
+          </details>
         </form>
       </div>
       <div id="out-search" aria-live="polite"></div>
@@ -302,6 +313,8 @@
           <input id="q-chat" class="grow" type="search" placeholder="Question juridique (retourne les preuves sourcées et la liste de suffisance)" required>
           <label class="muted">Date des faits <input id="d-chat" type="date"></label>
           <button class="primary" type="submit" id="b-chat">Vérifier les preuves</button>
+          <button class="secondary" type="button" id="b-exp-md" title="Exporter en Markdown">MD</button>
+          <button class="secondary" type="button" id="b-exp-html" title="Ouvrir note imprimable HTML">Imprimer</button>
         </form>
         <p class="muted" style="margin:.55rem 0 0">Aucun modèle de synthèse distant n'est accessible (<span class="mono">POST /api/synthesize → 410 Gone</span>). En l'absence de générateur local approuvé, la réponse expose uniquement les extraits validés et les conditions de suffisance.</p>
       </div>
@@ -365,7 +378,64 @@
       </div>
       <div id="out-corpora" aria-live="polite"></div>
     </section>
+
+    <section role="tabpanel" id="tab-tools" aria-labelledby="t-tools">
+      <div class="card">
+        <h3 style="margin-top:0">Calculateurs fiscaux versionnés (CGI 2025/2026) &amp; Échéancier</h3>
+        <div class="row" style="flex-wrap:wrap;gap:.5rem;margin-bottom:.6rem">
+          <select id="calc-kind" aria-label="Calculateur">
+            <option value="pfu">PFU (30 % / 31,4 %) vs Barème dividendes</option>
+            <option value="is">IS PME (15 % jusqu'à 42 500 € / 25 %)</option>
+            <option value="ir">Barème IR 2026 (revenus 2025)</option>
+            <option value="tva">Franchise en base TVA (CGI 293 B)</option>
+            <option value="micro">Micro-BIC / Micro-BNC (plafonds &amp; abattements)</option>
+          </select>
+          <input id="calc-v1" type="number" value="10000" placeholder="Montant principal (€)" style="width:160px">
+          <input id="calc-v2" type="number" value="0.30" step="0.01" placeholder="Param 2 (TMI/CA/parts)" style="width:170px">
+          <select id="calc-year"><option value="2026">2026</option><option value="2025">2025</option></select>
+          <select id="calc-act"><option value="services_bic">services_bic</option><option value="liberale_bnc">liberale_bnc</option><option value="vente_marchandises">vente_marchandises</option></select>
+          <button type="button" class="primary" id="calc-run">Calculer</button>
+          <button type="button" class="secondary" id="cal-load">Échéancier</button>
+        </div>
+        <div id="out-calc"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Veille fiscale (Watchlists)</h3>
+        <form id="f-watch" class="row" style="flex-wrap:wrap;gap:.45rem">
+          <select id="w-kind"><option value="keyword">keyword</option><option value="entity">entity</option><option value="bofip_series">bofip_series</option></select>
+          <input id="w-pat" class="grow" placeholder="Mot-clé ou ID (ex. fiducie, 150-0 B ter, BOI-IS-BASE)" required>
+          <input id="w-lbl" placeholder="Libellé client/dossier">
+          <button type="submit" class="primary">Ajouter</button>
+          <button type="button" class="secondary" id="w-diff">Vérifier alertes</button>
+        </form>
+        <div id="out-watch" style="margin-top:.6rem"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Corpus complémentaires (Licence Ouverte 2.0)</h3>
+        <form id="f-ext" class="row" style="flex-wrap:wrap;gap:.45rem">
+          <select id="ext-corpus"><option value="">Tous</option><option value="rep_min">rep_min (AN/Sénat)</option><option value="convention_fiscale">convention_fiscale</option><option value="judilibre_cass">judilibre_cass</option></select>
+          <input id="ext-q" class="grow" placeholder="Rechercher réponses ministérielles, conventions, Cour de cassation...">
+          <button type="submit" class="primary">Rechercher</button>
+          <button type="button" class="secondary" id="ext-stats">Compteurs</button>
+        </form>
+        <div id="out-ext" style="margin-top:.6rem"></div>
+      </div>
+    </section>
   </main>
+
+  <dialog id="jump-modal" style="max-width:600px;width:92%;border:1px solid var(--border);border-radius:10px;padding:1rem;background:var(--panel);color:var(--fg)">
+    <div class="row spread" style="margin-bottom:.5rem">
+      <strong>Accès direct par citation (Ctrl+K)</strong>
+      <button type="button" class="secondary" id="jump-close">Fermer</button>
+    </div>
+    <form id="f-jump" class="row">
+      <input id="jump-q" class="grow" placeholder="LEGIARTI..., BOI-IS-BASE-10-10, 150-0 B ter, 471234" autocomplete="off">
+      <button type="submit" class="primary">Aller</button>
+    </form>
+    <div id="out-jump" style="margin-top:.65rem;max-height:50vh;overflow:auto"></div>
+  </dialog>
 
   <footer>
     <span>Aide à la recherche documentaire uniquement — ne constitue pas un conseil juridique ou fiscal.</span>
@@ -600,9 +670,16 @@
         writeHash({ tab: 'search', q: query, d: facts_date || '' });
         withLoading(document.getElementById('b-search'), document.getElementById('out-search'), async () => {
           const t0 = performance.now();
+          const facets = {
+            jurisdiction: document.getElementById('f-jur')?.value.trim() || null,
+            formation: document.getElementById('f-form')?.value.trim() || null,
+            publication_selection: document.getElementById('f-pub')?.value.trim() || null,
+            outcome: document.getElementById('f-out')?.value.trim() || null,
+          };
+          const hasFacets = Object.values(facets).some(Boolean);
           const data = await api('/api/v1/search', {
             method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ query, limit, facts_date })
+            body: JSON.stringify({ query, limit, facts_date, facets: hasFacets ? facets : null })
           });
           lastSearch = { data, elapsedMs: Math.round(performance.now() - t0) };
           renderSearchResults();
@@ -831,8 +908,49 @@
                   </table>
                 </div>
               </details>
+              <div class="row" style="margin-top:.75rem;flex-wrap:wrap;gap:.45rem">
+                <button type="button" class="secondary" id="btn-rd-diff">Diff des versions</button>
+                <button type="button" class="secondary" id="btn-rd-backlinks">Qui cite cet article ?</button>
+                <button type="button" class="secondary" id="btn-rd-notes">Notes privées cabinet</button>
+              </div>
+              <div id="rd-extra" style="margin-top:.65rem"></div>
             </div>
             ${units}`;
+          const curCorpus = document.getElementById('r-corpus').value;
+          const curId = document.getElementById('r-id').value.trim();
+          const curDate = document.getElementById('r-date').value || '';
+          const extra = document.getElementById('rd-extra');
+          document.getElementById('btn-rd-diff')?.addEventListener('click', async () => {
+            try {
+              const d = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/diff`);
+              extra.innerHTML = `<div class="card"><strong>Diff ${esc(d.from_version.version_key)} → ${esc(d.to_version.version_key)}</strong> (+${d.diff.stats.inserted_lines} / -${d.diff.stats.deleted_lines})<pre style="margin-top:.45rem">${esc(d.diff.unified)}</pre></div>`;
+            } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
+          document.getElementById('btn-rd-backlinks')?.addEventListener('click', async () => {
+            try {
+              const qs = curDate ? `?facts_date=${encodeURIComponent(curDate)}` : '';
+              const b = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/backlinks${qs}`);
+              extra.innerHTML = b.backlinks.length
+                ? `<div class="card"><strong>Citations entrantes (${b.count})</strong><ul>${b.backlinks.map((x) => `<li><span class="badge">${esc(x.relation_kind)}</span> <span class="mono">${esc(x.source_entity_id)}</span> ${esc(x.source_title || '')}</li>`).join('')}</ul></div>`
+                : `<div class="alert warn">Aucune citation entrante indexée pour cet identifiant.</div>`;
+            } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
+          document.getElementById('btn-rd-notes')?.addEventListener('click', async () => {
+            const entityId = `${curCorpus}:${curId}`;
+            const loadNotes = async () => {
+              const n = await api(`/api/v1/notes/${encodeURIComponent(entityId)}`);
+              extra.innerHTML = `<div class="card"><div class="row spread"><strong>Notes privées du cabinet</strong><span class="badge ok">local_private_only</span></div>
+                <form id="f-note-add" class="row" style="margin:.5rem 0"><input id="note-body" class="grow" placeholder="Note interne (jamais envoyée au corpus public)" required><button class="primary" type="submit">Enregistrer</button></form>
+                ${(n.notes || []).map((it) => `<div style="border-top:1px solid var(--border);padding:.4rem 0"><small class="muted">${esc(it.author)} · ${esc(it.updated_at)}</small><div>${esc(it.body)}</div></div>`).join('') || '<p class="muted">Aucune note.</p>'}</div>`;
+              document.getElementById('f-note-add')?.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const body = document.getElementById('note-body').value.trim();
+                await api('/api/v1/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entity_id: entityId, body }) });
+                await loadNotes();
+              });
+            };
+            try { await loadNotes(); } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
         });
       }
       document.getElementById('f-reader').addEventListener('submit', (e) => { e.preventDefault(); loadDocument(); });
@@ -1001,6 +1119,141 @@
         if (initialTab === 'graph' && h.get('seeds')) loadGraph();
         if (initialTab === 'search' && h.get('q')) document.getElementById('f-search').dispatchEvent(new Event('submit'));
       }
+
+      // Export evidence pack (#4)
+      async function runExport(format) {
+        const query = document.getElementById('q-chat').value.trim();
+        if (!query) return;
+        const facts_date = document.getElementById('d-chat').value || null;
+        try {
+          const text = await api('/api/v1/export', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query, facts_date, format }),
+            raw: true,
+          });
+          const blob = new Blob([text], { type: format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          if (format === 'html') {
+            window.open(url, '_blank', 'noopener');
+          } else {
+            const a = document.createElement('a');
+            a.href = url; a.download = 'note-fiscale.md'; a.click();
+          }
+        } catch (err) {
+          document.getElementById('out-chat').innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
+        }
+      }
+      document.getElementById('b-exp-md')?.addEventListener('click', () => runExport('markdown'));
+      document.getElementById('b-exp-html')?.addEventListener('click', () => runExport('html'));
+
+      // Direct citation jump modal Ctrl+K (#3)
+      const jumpModal = document.getElementById('jump-modal');
+      const openJump = () => { jumpModal.showModal(); document.getElementById('jump-q').focus(); };
+      document.getElementById('open-jump')?.addEventListener('click', openJump);
+      document.getElementById('jump-close')?.addEventListener('click', () => jumpModal.close());
+      document.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+          ev.preventDefault();
+          openJump();
+        }
+      });
+      document.getElementById('f-jump')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const q = document.getElementById('jump-q').value.trim();
+        const out = document.getElementById('out-jump');
+        try {
+          const data = await api(`/api/v1/lookup?q=${encodeURIComponent(q)}`);
+          if (!data.matches.length) {
+            out.innerHTML = `<p class="muted">Aucun résultat direct (type détecté : ${esc(data.parsed.kind)}).</p>`;
+            return;
+          }
+          out.innerHTML = data.matches.map((m) => `<div style="padding:.4rem 0;border-bottom:1px solid var(--border)" class="row spread">
+            <div><span class="badge ${corpusClass(m.corpus)}">${esc(m.corpus)}</span> <strong>${esc(m.source_id)}</strong> ${esc(m.title || '')}</div>
+            ${m.kind === 'core' ? `<button type="button" class="secondary jump-go" data-corpus="${esc(m.corpus)}" data-id="${esc(m.source_id)}">Ouvrir</button>` : '<span class="badge ok">complémentaire</span>'}
+          </div>`).join('');
+          out.querySelectorAll('.jump-go').forEach((btn) => btn.addEventListener('click', () => {
+            document.getElementById('r-corpus').value = btn.dataset.corpus;
+            document.getElementById('r-id').value = btn.dataset.id;
+            jumpModal.close();
+            activateTab('reader');
+            loadDocument();
+          }));
+        } catch (err) {
+          out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
+        }
+      });
+
+      // Calculators (#9), Watchlists (#5), Supplementary corpora (#11-#13)
+      document.getElementById('calc-run')?.addEventListener('click', async () => {
+        const kind = document.getElementById('calc-kind').value;
+        const v1 = Number(document.getElementById('calc-v1').value) || 0;
+        const v2 = Number(document.getElementById('calc-v2').value) || 0;
+        const tax_year = Number(document.getElementById('calc-year').value) || 2026;
+        const activity = document.getElementById('calc-act').value;
+        const payloads = {
+          pfu: { gross_dividend_eur: v1, marginal_ir_rate: v2, tax_year },
+          is: { fiscal_profit_eur: v1, turnover_ht_eur: v2 || 500000, owned_75pct_by_individuals: true, capital_fully_paid: true, tax_year },
+          ir: { net_taxable_income_eur: v1, parts: Math.max(1, v2 || 1), tax_year },
+          tva: { activity, turnover_n_minus_1_eur: v2, turnover_n_eur: v1, tax_year },
+          micro: { activity, annual_turnover_eur: v1, tax_year },
+        };
+        const out = document.getElementById('out-calc');
+        try {
+          const res = await api(`/api/v1/calculators/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payloads[kind]) });
+          out.innerHTML = `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      });
+      document.getElementById('cal-load')?.addEventListener('click', async () => {
+        const out = document.getElementById('out-calc');
+        try {
+          const res = await api('/api/v1/calendar');
+          out.innerHTML = `<table><thead><tr><th>Régime</th><th>Obligation</th><th>Formulaire</th><th>Échéance</th><th>CGI</th></tr></thead><tbody>${res.deadlines.map((d) => `<tr><td><span class="badge">${esc(d.regime)}</span></td><td>${esc(d.obligation)}</td><td class="mono">${esc(d.form)}</td><td>${esc(d.deadline_rule)}</td><td class="mono">${esc(d.cgi_ref)}</td></tr>`).join('')}</tbody></table>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      });
+      async function refreshWatches() {
+        const out = document.getElementById('out-watch');
+        try {
+          const res = await api('/api/v1/watchlists');
+          out.innerHTML = res.items.length
+            ? `<table><thead><tr><th>Type</th><th>Motif</th><th>Libellé</th><th></th></tr></thead><tbody>${res.items.map((w) => `<tr><td><span class="badge">${esc(w.kind)}</span></td><td class="mono">${esc(w.pattern)}</td><td>${esc(w.label)}</td><td><button type="button" class="secondary w-del" data-id="${esc(w.watch_id)}">Suppr.</button></td></tr>`).join('')}</tbody></table>`
+            : '<p class="muted">Aucune règle de veille configurée.</p>';
+          out.querySelectorAll('.w-del').forEach((btn) => btn.addEventListener('click', async () => {
+            await api(`/api/v1/watchlists/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+            refreshWatches();
+          }));
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      }
+      document.getElementById('f-watch')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        await api('/api/v1/watchlists', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: document.getElementById('w-kind').value, pattern: document.getElementById('w-pat').value.trim(), label: document.getElementById('w-lbl').value.trim() }),
+        });
+        document.getElementById('w-pat').value = '';
+        refreshWatches();
+      });
+      document.getElementById('w-diff')?.addEventListener('click', async () => {
+        const out = document.getElementById('out-watch');
+        const res = await api('/api/v1/watchlists/diff');
+        out.innerHTML = `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`;
+      });
+      document.getElementById('ext-stats')?.addEventListener('click', async () => {
+        const res = await api('/api/v1/ext-corpora');
+        document.getElementById('out-ext').innerHTML = `<table><thead><tr><th>Corpus</th><th>Libellé</th><th>Licence</th><th class="num">Documents</th></tr></thead><tbody>${res.corpora.map((c) => `<tr><td class="mono">${esc(c.corpus)}</td><td>${esc(c.label)}</td><td>${esc(c.license_id)}</td><td class="num">${fmtNum(c.documents)}</td></tr>`).join('')}</tbody></table>`;
+      });
+      document.getElementById('f-ext')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const q = document.getElementById('ext-q').value.trim();
+        const corpus = document.getElementById('ext-corpus').value;
+        const out = document.getElementById('out-ext');
+        if (!q) return;
+        const qs = `q=${encodeURIComponent(q)}${corpus ? `&corpus=${encodeURIComponent(corpus)}` : ''}`;
+        const res = await api(`/api/v1/ext-corpora/search?${qs}`);
+        out.innerHTML = res.hits.length
+          ? res.hits.map((h) => `<div class="card"><strong>[${esc(h.corpus)}] ${esc(h.title)}</strong> ${h.opposable_l80a ? '<span class="badge ok">L. 80 A</span>' : ''}<p>${esc(h.snippet)}</p><small class="muted mono">${esc(h.source_id)} · ${esc(h.license_id)}</small></div>`).join('')
+          : '<p class="muted">Aucun document complémentaire trouvé.</p>';
+      });
     })();
   </script>
 </body>

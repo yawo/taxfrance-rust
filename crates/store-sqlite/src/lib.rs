@@ -2,6 +2,7 @@
 
 pub mod crossref_index;
 pub mod extensions;
+pub mod practitioner;
 pub mod schema;
 
 use std::collections::HashMap;

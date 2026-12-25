@@ -20,7 +20,7 @@ pub use model::{
     ArticleRef, Confidence, ExternalRefKind, Mention, MentionId, ParseStatus, ParsedExpression,
     RangeSpec, ReferenceSpan, RelationEdge, RelationKind, RelativeKind, Resolution,
     ResolutionRoute, ResolutionStatus, ReviewAction, ReviewEvent, ReviewItem, ReviewItemKind,
-    ReviewItemState, ScoreKind,
+    ReviewItemState, ScoreKind, external_official_url,
 };
 pub use normalize::{
     is_generic_article_number, normalize_article_number, normalize_article_number_loose,

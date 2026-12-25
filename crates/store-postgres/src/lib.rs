@@ -6,6 +6,7 @@
 //! completely and keeps the PostgreSQL adapter free of SQLite dependencies.
 
 pub mod extensions;
+pub mod practitioner;
 pub mod schema;
 
 use std::sync::Arc;

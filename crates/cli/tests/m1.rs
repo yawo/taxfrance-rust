@@ -366,7 +366,7 @@ fn ingest_archive_builds_dag_and_skips_reruns() {
     assert_eq!(first_run["archive_sha256"], archive_sha);
 
     let status = json(&run_ok(&config, &db, &["status", "--json"]));
-    assert_eq!(status["schema_version"], 4);
+    assert_eq!(status["schema_version"], 5);
     assert_eq!(status["documents"], 2);
     assert_eq!(status["versions"], 2);
     assert_eq!(status["artifacts"], 3);
@@ -548,7 +548,7 @@ fn backup_restore_smoke_preserves_data_and_verifies_checksum() {
         ],
     ));
     assert_eq!(backup["integrity"], "ok");
-    assert_eq!(backup["schema_version"], 4);
+    assert_eq!(backup["schema_version"], 5);
     assert_eq!(backup["sha256"].as_str().unwrap().len(), 64);
     assert_eq!(
         backup["byte_length"].as_u64().unwrap(),
@@ -577,7 +577,7 @@ fn backup_restore_smoke_preserves_data_and_verifies_checksum() {
     assert_eq!(restored["integrity"], "ok");
 
     let after = json(&run_ok(&config, &restored_path, &["status", "--json"]));
-    assert_eq!(after["schema_version"], 4);
+    assert_eq!(after["schema_version"], 5);
     assert_eq!(after["documents"], before["documents"]);
     assert_eq!(after["versions"], before["versions"]);
     assert_eq!(after["units"], before["units"]);

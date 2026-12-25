@@ -136,7 +136,11 @@ fn static_mcp_response(method: &str) -> Value {
                 { "name": "get_graph_neighborhood", "description": "Expand relation graph neighborhood with depth, relation, and date filters." },
                 { "name": "get_corpus_status", "description": "Return corpus counts, schema version, and database fingerprint." },
                 { "name": "list_review_items", "description": "List public-corpus human review queue items." },
-                { "name": "submit_review", "description": "Append an immutable human review event for a public-corpus item." }
+                { "name": "submit_review", "description": "Append an immutable human review event for a public-corpus item." },
+                { "name": "diff_document_versions", "description": "Compute deterministic line diff between two versions of a legal document." },
+                { "name": "get_reverse_citations", "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date." },
+                { "name": "lookup_citation", "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title)." },
+                { "name": "build_evidence_pack", "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes." }
             ]
         }),
     }
@@ -282,6 +286,94 @@ async fn call_tool_async(
                 .map_err(|e| (-32000, e.to_string()))?;
             Ok(serde_json::to_value(event).unwrap_or(Value::Null))
         }
+        "diff_document_versions" => {
+            let corpus_s = args
+                .get("corpus")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "corpus is required".to_owned()))?;
+            let corpus: Corpus = corpus_s
+                .parse()
+                .map_err(|_| (-32602, format!("unknown corpus {corpus_s:?}")))?;
+            let source_id = args
+                .get("source_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "source_id is required".to_owned()))?;
+            let view = store
+                .get_document(corpus, source_id.to_owned())
+                .await
+                .map_err(|e| (-32000, e.to_string()))?
+                .ok_or((-32004, "document not found".to_owned()))?;
+            let from_key = args.get("from").and_then(Value::as_str);
+            let to_key = args.get("to").and_then(Value::as_str);
+            build_version_diff_json(&view, from_key, to_key)
+        }
+        "get_reverse_citations" => {
+            let entity_id = args
+                .get("entity_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "entity_id is required".to_owned()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let backlinks = store
+                .incoming_citations(entity_id.to_owned(), facts_date, limit)
+                .await
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({ "entity_id": entity_id, "count": backlinks.len(), "backlinks": backlinks }))
+        }
+        "lookup_citation" => {
+            let q = args
+                .get("q")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "q is required".to_owned()))?;
+            let parsed = frenchadmin_retrieval::parse_lookup_query(q);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            let matches = store
+                .lookup_documents(parsed.normalized.clone(), limit)
+                .await
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({ "parsed": parsed, "matches": matches }))
+        }
+        "build_evidence_pack" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "query is required".to_owned()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(8)
+                .clamp(1, 20) as usize;
+            let hits = store
+                .search(query.to_owned(), limit, facts_date)
+                .await
+                .map_err(|e| (-32000, e.to_string()))?;
+            let status = store
+                .database_status()
+                .await
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({
+                "query": query,
+                "facts_date": facts_date.map(|d| d.to_string()),
+                "db_fingerprint": status.fingerprint,
+                "sufficient": facts_date.is_some() && !hits.is_empty(),
+                "mode": "evidence_pack_only",
+                "evidence_count": hits.len(),
+                "evidence": hits,
+            }))
+        }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
 }
@@ -326,6 +418,22 @@ pub fn handle_method(
                 {
                     "name": "submit_review",
                     "description": "Append an immutable human review event for a public-corpus item."
+                },
+                {
+                    "name": "diff_document_versions",
+                    "description": "Compute deterministic line diff between two versions of a legal document."
+                },
+                {
+                    "name": "get_reverse_citations",
+                    "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date."
+                },
+                {
+                    "name": "lookup_citation",
+                    "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title)."
+                },
+                {
+                    "name": "build_evidence_pack",
+                    "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes."
                 }
             ]
         })),
@@ -475,6 +583,128 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, (i3
                 .map_err(|e| (-32000, e.to_string()))?;
             Ok(serde_json::to_value(event).unwrap_or(Value::Null))
         }
+        "diff_document_versions" => {
+            let corpus_s = args
+                .get("corpus")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "corpus is required".to_owned()))?;
+            let corpus: Corpus = corpus_s
+                .parse()
+                .map_err(|_| (-32602, format!("unknown corpus {corpus_s:?}")))?;
+            let source_id = args
+                .get("source_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "source_id is required".to_owned()))?;
+            let view = store
+                .get_document(corpus, source_id)
+                .map_err(|e| (-32000, e.to_string()))?
+                .ok_or((-32004, "document not found".to_owned()))?;
+            let from_key = args.get("from").and_then(Value::as_str);
+            let to_key = args.get("to").and_then(Value::as_str);
+            build_version_diff_json(&view, from_key, to_key)
+        }
+        "get_reverse_citations" => {
+            let entity_id = args
+                .get("entity_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "entity_id is required".to_owned()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let backlinks = store
+                .incoming_citations(entity_id, facts_date, limit)
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({ "entity_id": entity_id, "count": backlinks.len(), "backlinks": backlinks }))
+        }
+        "lookup_citation" => {
+            let q = args
+                .get("q")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "q is required".to_owned()))?;
+            let parsed = frenchadmin_retrieval::parse_lookup_query(q);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            let matches = store
+                .lookup_documents(&parsed.normalized, limit)
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({ "parsed": parsed, "matches": matches }))
+        }
+        "build_evidence_pack" => {
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "query is required".to_owned()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(8)
+                .clamp(1, 20) as usize;
+            let hits = store
+                .search(query, limit, facts_date)
+                .map_err(|e| (-32000, e.to_string()))?;
+            let status = store
+                .database_status()
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({
+                "query": query,
+                "facts_date": facts_date.map(|d| d.to_string()),
+                "db_fingerprint": status.fingerprint,
+                "sufficient": facts_date.is_some() && !hits.is_empty(),
+                "mode": "evidence_pack_only",
+                "evidence_count": hits.len(),
+                "evidence": hits,
+            }))
+        }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
+}
+
+fn build_version_diff_json(
+    view: &frenchadmin_domain::DocumentView,
+    from_key: Option<&str>,
+    to_key: Option<&str>,
+) -> Result<Value, (i32, String)> {
+    if view.versions.is_empty() {
+        return Err((-32004, "document has no versions".to_owned()));
+    }
+    let find_ver = |key: Option<&str>, fallback: usize| {
+        if let Some(k) = key.filter(|s| !s.trim().is_empty()) {
+            view.versions
+                .iter()
+                .find(|v| v.version_key == k || v.version_id.to_string() == k)
+                .ok_or((-32004, format!("version {k:?} not found")))
+        } else {
+            Ok(&view.versions[fallback.min(view.versions.len() - 1)])
+        }
+    };
+    let from_idx = view.versions.len().saturating_sub(2);
+    let to_idx = view.versions.len().saturating_sub(1);
+    let from_v = find_ver(from_key, from_idx)?;
+    let to_v = find_ver(to_key, to_idx)?;
+    let body_for = |vid| {
+        view.units
+            .iter()
+            .filter(|u| u.unit.version_id == Some(vid))
+            .map(|u| u.unit.display_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let diff =
+        frenchadmin_domain::diff_text(&body_for(from_v.version_id), &body_for(to_v.version_id));
+    Ok(json!({
+        "from_version": from_v.version_key,
+        "to_version": to_v.version_key,
+        "diff": diff,
+    }))
 }

@@ -2,7 +2,7 @@
 //! French `tsvector` FTS + GIN, `pgvector` HNSW cosine index, recursive CTE
 //! graph tables, and append-only `review_event` triggers.
 
-pub const PG_SCHEMA_VERSION: i64 = 4;
+pub const PG_SCHEMA_VERSION: i64 = 5;
 
 pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
     "CREATE EXTENSION IF NOT EXISTS vector",
@@ -244,4 +244,43 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         after_digest text,
         created_at timestamptz NOT NULL
     )",
+    "CREATE TABLE IF NOT EXISTS watchlist_entry (
+        watch_id text PRIMARY KEY,
+        kind text NOT NULL CHECK (kind IN ('entity','bofip_series','keyword')),
+        pattern text NOT NULL,
+        label text NOT NULL,
+        created_at timestamptz NOT NULL,
+        UNIQUE (kind, pattern)
+    )",
+    "CREATE TABLE IF NOT EXISTS supplementary_document (
+        corpus text NOT NULL CHECK (corpus IN ('rep_min','convention_fiscale','judilibre_cass')),
+        source_id text NOT NULL,
+        title text NOT NULL,
+        body_text text NOT NULL,
+        publication_date date,
+        valid_from date,
+        valid_to date,
+        canonical_uri text,
+        opposable_l80a boolean NOT NULL DEFAULT false,
+        license_id text NOT NULL,
+        content_digest text NOT NULL,
+        metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+        ingested_at timestamptz NOT NULL,
+        search_vector tsvector GENERATED ALWAYS AS (
+            setweight(to_tsvector('french', coalesce(title, '')), 'A') ||
+            setweight(to_tsvector('french', coalesce(body_text, '')), 'B')
+        ) STORED,
+        PRIMARY KEY (corpus, source_id)
+    )",
+    "CREATE INDEX IF NOT EXISTS supplementary_document_gin ON supplementary_document USING GIN (search_vector)",
+    "CREATE TABLE IF NOT EXISTS cabinet_note (
+        note_id text PRIMARY KEY,
+        entity_id text NOT NULL,
+        author text NOT NULL,
+        body text NOT NULL,
+        tags_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS cabinet_note_entity ON cabinet_note (entity_id, updated_at)",
 ];
