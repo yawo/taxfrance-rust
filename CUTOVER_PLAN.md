@@ -42,7 +42,8 @@ Official open-data archives downloaded 2026-12-25:
 
 ## Remaining External / Human-Gated Items (Before Retiring Python)
 
-1. **Full historical DILA/BOFiP archive ingest** — requires additional disk headroom (`/dev/sdb6` currently has ~11 GB free).
-2. **Human-labelled French legal dataset** — run `frenchadmin eval decider --samples eval/decider-labels.jsonl --threshold 0.95 --out state/decider-gate-report.json` before promoting any Jev-compatible local model or prose `AnswerGenerator`.
-3. **Optional FP32/FP16 BGE-M3 ONNX weights** — only needed if `< 1e-4` cross-runtime cosine parity vs Python is required (INT8 currently measures `0.9846`).
-4. **Legacy React SPA retirement** — retire or migrate `../web/frontend/` only when ready to stop running the Python app in parallel (see `FRONTEND_DECISION.md`).
+1. **Full historical DILA LEGI/JADE archive ingest** — `Freemium_legi_global_20261108-140000.tar.gz` (`1.26 GB`) and `Freemium_jade_global_20261108-140000.tar.gz` (`1.32 GB`) are available; requires additional local disk headroom or sizing Cloud SQL `frenchadmin-pg` above `db-g1-small` (`1.7 GB RAM`). *(Full active `bofip_stock_live_20261216.tgz` — `6,373` docs / `30,482` chunks — is already ingested & embedded on GCP.)*
+2. **Human-labelled French legal dataset** — opt-in Vertex AI `gemini-decision-2` (`PublicIngestDecisionRequest`-sealed) is wired in [crates/server/src/google_decider.rs](crates/server/src/google_decider.rs) (`POST /api/v1/decisions/public-ingest`), while `calibration_approved` stays `false` by default until `eval/decider-labels.jsonl` passes `frenchadmin eval decider`.
+3. **Optional FP32/FP16 BGE-M3 ONNX weights** — only needed if local ONNX `< 1e-4` cross-runtime cosine parity vs Python is required (GCP production uses Vertex AI `gemini-embedding-001` at `1024` dims).
+4. **EU residency cutover & legacy retirement** — use [deploy/migrate_region.sh](deploy/migrate_region.sh) before storing real GDPR-regulated French client dossiers; retire `../web/frontend/` and the parallel Python app only after sign-off.
+5. **GitHub Actions CI billing** — clear the GitHub account billing block on `yawo/taxfrance-rust` (latest local run: **223 passed across 37 suites** + live `pgvector:pg17` conformance incl. `UNNEST` batching and `PgConn` auto-reconnect).

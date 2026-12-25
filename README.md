@@ -2,7 +2,7 @@
 
 Local-first, provenance-preserving GraphRAG runtime for French tax law across **LEGI** (legislation), **JADE** (administrative jurisprudence), and **BOFiP-Impôts** (tax doctrine), rewritten in Rust (MSRV **1.94.0**, edition **2024**) with dual storage profiles: **SQLite + FTS5** (`dev`) and **PostgreSQL 18 + pgvector** (`prod`).
 
-> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **schema v6**, live PostgreSQL 18.4 + pgvector 0.8.2 conformance & backup/restore drill, live BGE-M3 ONNX INT8 & Vertex AI `gemini-embedding-001` embeddings, and real 3-corpus DILA/DGFiP delta pilot). **Deployed & populated on GCP** (`frenchadmin-api-00005-kzc` / `:8bcd93e`, Cloud Run IAP Google Auth, **4,154** docs / **7,385** chunks / **7,385** active Vertex AI vectors). See [GCP.md](GCP.md) and [CUTOVER_PLAN.md](CUTOVER_PLAN.md).
+> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **223 passing tests across 37 suites**, **schema v6**, live PostgreSQL 17/18 + pgvector conformance & backup/restore drill, live BGE-M3 ONNX INT8 & Vertex AI `gemini-embedding-001` embeddings, and **Gemini Decision 2** public-ingest adapter). **Deployed & populated on GCP** (`frenchadmin-api-00006-x9m` / `:23b7a0b`, Cloud Run IAP Google Auth, **10,520** docs / **37,828** chunks & active Vertex AI vectors, **156,637** edges, daily Cloud Scheduler sync, 4 Monitoring alerts). See [GCP.md](GCP.md) and [CUTOVER_PLAN.md](CUTOVER_PLAN.md).
 
 ---
 
@@ -538,6 +538,7 @@ Exits `0` only if `precision >= 0.99`, one-sided 95% Wilson LCB `>= 0.97`, and 1
 | `GET /api/v1/reviews` | `reader` | List human review queue items (`state`, `limit`). |
 | `POST /api/v1/reviews/{item_id}` | `reviewer` | Append immutable `review_event` (supports `Idempotency-Key` header). |
 | `GET /api/v1/decisions/{id}` | `reader` | Inspect stored `public_ingest` decision record. |
+| `POST /api/v1/decisions/public-ingest` | `reviewer` | Evaluate an immutable public-corpus decision via opt-in **Gemini Decision 2** (`gemini-decision-2`, sealed behind `PublicIngestDecisionRequest`, persisted as `public_ingest`). |
 | `GET /metrics` | `admin` | Prometheus text exposition format metrics. |
 | `POST /api/synthesize`, `POST /api/v1/synthesize` | — | **Permanently disabled** (`410 Gone`, `REMOTE_SYNTHESIS_DISABLED`). |
 
@@ -661,10 +662,11 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 |---|---|---|
 | **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
-| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00005-kzc`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), `FRENCHADMIN_EMBED_PROVIDER=vertex` (`vertex-gemini-embedding-001-1024`), TCP `startupProbe` on `8080`, `iap-enabled: true` |
-| **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **4,154** docs / **7,385** chunks (**4,009** LEGI, **134** JADE, **11** BOFiP), **127,503** metadata edges, **4,553** mention edges, and **7,385** active Vertex AI `1024`-dim vectors (`479s` embed run) |
+| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00006-x9m`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`, `--enable-builtin-metrics=false`), `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `/models` mount removed, TCP `startupProbe` on `8080`, `iap-enabled: true` |
+| **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **10,520** docs / **37,828** chunks (**6,377** BOFiP stock, **4,009** LEGI, **134** JADE), **156,637** edges, **203,508** mentions, **925** review items, and **37,828** active Vertex AI `1024`-dim vectors (`integrity: "ok"`, DB `1,091 MB`) |
+| **Automation & Alerts** | `frenchadmin-daily-sync` + 4 alert policies | Cloud Scheduler `30 4 * * *` `Europe/Paris` (`AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`); Cloud Monitoring email alerts (`5xx`, SQL CPU > 80%, SQL Disk > 80%, sync job failure) + existing `€20/mo` account budget |
 | **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
-| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:8bcd93e` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
+| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:23b7a0b` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
 | **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; fallback local ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`) |
 | **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, bucket `roles/storage.objectAdmin` |
 | **Secrets** | Secret Manager (`crmhotep-482020`) | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
@@ -762,7 +764,7 @@ gcloud logging read \
   --project=crmhotep-482020 --limit=40 --order=desc \
   --format='value(timestamp,labels.container_name,textPayload)'
 
-# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00005-kzc)
+# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00006-x9m)
 gcloud run revisions list --service=frenchadmin-api --project=crmhotep-482020 --region=us-west1
 gcloud run services update-traffic frenchadmin-api \
   --to-revisions=<PREV_REVISION>=100 --project=crmhotep-482020 --region=us-west1
@@ -770,10 +772,10 @@ gcloud run services update-traffic frenchadmin-api \
 
 ### Remaining Operational Follow-Ups
 
-- **Schedule daily delta sync:** run [deploy/ingest-job.yaml](deploy/ingest-job.yaml) + [deploy/embed-job.yaml](deploy/embed-job.yaml) via Cloud Scheduler to keep LEGI, JADE, and BOFiP current. *(Initial pilot ingest + `7,385` active Vertex AI `gemini-embedding-001` vectors are live; note that opt-in Vertex AI sends query strings over HTTPS to `us-west1-aiplatform.googleapis.com` inside `crmhotep-482020` using enterprise IAM auth — local ONNX BGE-M3 remains the default when `FRENCHADMIN_EMBED_PROVIDER` is unset/`onnx`.)*
-- **Optional optimization:** batch `PostgresStore::index_cross_references` inserts (row-by-row currently takes ~29 min for ~132k edges + 37k mentions over `cloud-sql-proxy`) and optionally remove the unused `/models` mount from `frenchadmin-api` when staying on Vertex AI.
-- **Alerts & billing budget:** configure a GCP Billing Budget alert and Cloud Monitoring alerts on HTTP `5xx`, Cloud SQL CPU/disk, and scheduled sync job failures.
-- **EU residency (optional):** migrate to `europe-west9` (Paris) or `europe-west1` (Belgium) before storing real GDPR-regulated client dossiers.
+- **Full historical DILA dumps:** `Freemium_legi_global` (`1.26 GB`) and `Freemium_jade_global` (`1.32 GB`) require sizing `frenchadmin-pg` above `db-g1-small` (`1.7 GB RAM`).
+- **EU residency (optional):** run [deploy/migrate_region.sh](deploy/migrate_region.sh) `--target-region europe-west9` (Paris; `dry-run` default) before storing real GDPR-regulated client dossiers.
+- **GitHub CI & decider calibration:** resolve the GitHub Actions billing block on `yawo/taxfrance-rust` (all 223 tests + live `pgvector:pg17` conformance passed locally), and collect human-signed labels in `eval/decider-labels.jsonl` before enabling ML auto-accept thresholds.
+- **Retrieval smoke eval (`eval/retrieval-queries.json`, `n=10`, non-lawyer-signed):** Post-BOFiP-stock **`hybrid_rrf`** hit **`Recall@10 = 10/10 (1.00)` / `MRR@10 = 1.000`** (up from `5/10` / `0.375` pre-BOFiP-stock; `lexical_fts`: `9/10` / `0.900`).
 
 ### Verified Rollout Gotchas (Fixed in Repo Files)
 
