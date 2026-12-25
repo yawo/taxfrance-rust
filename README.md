@@ -124,7 +124,7 @@ flowchart LR
 ### Build from Source
 
 ```bash
-cd /home/yawo/code/frenchadmin/rust
+cd /home/yawo/code/taxfrance-rust
 
 # Debug build (fast iteration)
 cargo build -p frenchadmin-cli
@@ -254,7 +254,7 @@ require_facts_date_for_applicability = true
 End-to-end walkthrough using the 6 pinned golden fixtures (`fixtures/legi`, `fixtures/jade`, `fixtures/bofip`):
 
 ```bash
-cd /home/yawo/code/frenchadmin/rust
+cd /home/yawo/code/taxfrance-rust
 BIN=./target/release/frenchadmin
 MODEL_DIR="$HOME/.cache/huggingface/hub/models--gpahal--bge-m3-onnx-int8/snapshots/2b34e84df040034d4b9eabb62383a87c18955822"
 
@@ -727,14 +727,14 @@ PGPASSWORD="$(gcloud secrets versions access latest --secret=frenchadmin-pg-pass
 ```bash
 # 1. Build & push via global Cloud Build pool (E2_HIGHCPU_8; ~3m48s)
 #    Note: do not pass --region=us-west1 (hits regional E2_HIGHCPU_8 quota).
-TAG="$(git -C /home/yawo/code/frenchadmin rev-parse --short HEAD)"
-gcloud builds submit /home/yawo/code/frenchadmin/rust \
+TAG="$(git rev-parse --short HEAD)"
+gcloud builds submit . \
   --project=crmhotep-482020 \
-  --config=/home/yawo/code/frenchadmin/rust/cloudbuild.yaml \
+  --config=cloudbuild.yaml \
   --substitutions="_REGION=us-west1,_REPO=frenchadmin,_TAG=${TAG}"
 
 # 2. Update image tag in deploy/service.yaml and deploy
-gcloud run services replace /home/yawo/code/frenchadmin/rust/deploy/service.yaml \
+gcloud run services replace deploy/service.yaml \
   --project=crmhotep-482020 --region=us-west1
 
 # 3. Tail runtime logs

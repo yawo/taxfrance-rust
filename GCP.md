@@ -251,9 +251,10 @@ export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/frenchadmin:$(git -
 export SQL_CONN="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(connectionName)')"
 
 # Build inside GCP Cloud Build (fast E2_HIGHCPU_8, keeps local disk clean)
-gcloud builds submit /home/yawo/code/frenchadmin/rust \
-  --config=/home/yawo/code/frenchadmin/rust/cloudbuild.yaml \
-  --substitutions="_REGION=${REGION},_REPO=${REPO},_TAG=$(git -C /home/yawo/code/frenchadmin rev-parse --short HEAD)"
+gcloud builds submit . \
+  --project=crmhotep-482020 \
+  --config=cloudbuild.yaml \
+  --substitutions="_REGION=us-west1,_REPO=frenchadmin,_TAG=$(git rev-parse --short HEAD)"
 
 # Create one-shot / scheduled Cloud Run Job for init, ingest, crossref-index, embed, sync
 gcloud run jobs create frenchadmin-init \

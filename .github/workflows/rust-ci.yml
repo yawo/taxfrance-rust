@@ -1,0 +1,53 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust-check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: frenchadmin
+          POSTGRES_PASSWORD: frenchadmin_ci_only
+          POSTGRES_DB: frenchadmin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U frenchadmin -d frenchadmin"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.94.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94.0"
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy check (all targets, -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace unit & integration tests
+        run: cargo test --workspace --exclude frenchadmin-embed-onnx
+
+      - name: PostgreSQL conformance test
+        env:
+          FRENCHADMIN_TEST_PG_URL: postgres://frenchadmin:frenchadmin_ci_only@127.0.0.1:5432/frenchadmin
+        run: cargo test -p frenchadmin-store-postgres --test conformance
+
+      - name: Build CLI binary
+        run: cargo build -p frenchadmin-cli
