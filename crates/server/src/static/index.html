@@ -273,6 +273,7 @@
             <input id="q-search" class="grow" type="search" placeholder="Ex. taxe foncière, fiducie, article 1380 CGI, L. 80 A LPF" required>
             <label class="muted">Date des faits <input id="d-search" type="date"></label>
             <label class="muted">Max <select id="l-search"><option>10</option><option>20</option><option>50</option></select></label>
+            <label class="muted">Tri <select id="s-sort"><option value="relevance">Pertinence</option><option value="date_desc">Plus récent</option><option value="authority_tier">Hiérarchie</option></select></label>
             <button class="primary" type="submit" id="b-search">Rechercher</button>
           </div>
           <div class="filters">
@@ -280,6 +281,8 @@
             <label><input type="checkbox" name="s-corpus" value="legi" checked> <span class="badge legi">legi</span></label>
             <label><input type="checkbox" name="s-corpus" value="bofip" checked> <span class="badge bofip">bofip</span></label>
             <label><input type="checkbox" name="s-corpus" value="jade" checked> <span class="badge jade">jade</span></label>
+            <label class="muted" style="margin-left:.6rem">Modifié depuis <input id="s-since" type="date"></label>
+            <label class="muted"><input id="s-syn" type="checkbox" checked> Synonymes fiscaux</label>
           </div>
           <details style="margin-top:.55rem">
             <summary class="muted" style="cursor:pointer">Facettes jurisprudence (CE / CAA / Lebon / solution)</summary>
@@ -387,8 +390,15 @@
             <option value="pfu">PFU (30 % / 31,4 %) vs Barème dividendes</option>
             <option value="is">IS PME (15 % jusqu'à 42 500 € / 25 %)</option>
             <option value="ir">Barème IR 2026 (revenus 2025)</option>
+            <option value="ir_complete">IR complet (décote, plafond QF, CEHR)</option>
             <option value="tva">Franchise en base TVA (CGI 293 B)</option>
+            <option value="tva_acomptes">Acomptes TVA réel simplifié (55 % / 40 %)</option>
             <option value="micro">Micro-BIC / Micro-BNC (plafonds &amp; abattements)</option>
+            <option value="structure">Comparateur Micro vs EURL (IS) vs SASU (IS)</option>
+            <option value="reprise">LPF — Délai de reprise / prescription</option>
+            <option value="reclamation">LPF — Délai de réclamation (R.* 196-1)</option>
+            <option value="rectification">LPF — Réponse rectification (L. 57)</option>
+            <option value="penalties">CGI — Intérêts de retard &amp; majorations</option>
           </select>
           <input id="calc-v1" type="number" value="10000" placeholder="Montant principal (€)" style="width:160px">
           <input id="calc-v2" type="number" value="0.30" step="0.01" placeholder="Param 2 (TMI/CA/parts)" style="width:170px">
@@ -396,12 +406,54 @@
           <select id="calc-act"><option value="services_bic">services_bic</option><option value="liberale_bnc">liberale_bnc</option><option value="vente_marchandises">vente_marchandises</option></select>
           <button type="button" class="primary" id="calc-run">Calculer</button>
           <button type="button" class="secondary" id="cal-load">Échéancier</button>
+          <a class="secondary" href="/api/v1/calendar.ics" style="padding:.35rem .65rem;border:1px solid var(--border);border-radius:6px;text-decoration:none;color:inherit">Exporter .ics</a>
         </div>
         <div id="out-calc"></div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Veille fiscale (Watchlists)</h3>
+        <h3 style="margin-top:0">Audit de citations d'un brouillon (éphémère, non stocké)</h3>
+        <form id="f-audit">
+          <textarea id="aud-text" rows="4" style="width:100%;margin-bottom:.5rem" placeholder="Collez un projet de note, contrat ou réponse client (ex. Selon l'article 150-0 B ter du CGI et le BOI-RPPM-PVBMI-30-10-60...)"></textarea>
+          <div class="row" style="gap:.45rem">
+            <label class="muted">Date des faits <input id="aud-date" type="date"></label>
+            <button type="submit" class="primary">Auditer les citations</button>
+          </div>
+        </form>
+        <div id="out-audit" style="margin-top:.6rem"></div>
+      </div>
+
+      <div class="card">
+        <div class="row spread"><h3 style="margin:0">Dossiers clients privés (local uniquement)</h3><span class="badge ok">Reviewer+</span></div>
+        <form id="f-dossier" class="row" style="flex-wrap:wrap;gap:.45rem;margin:.55rem 0">
+          <input id="dos-title" class="grow" placeholder="Titre du dossier (ex. 2026-SASU-ApportCession)" required>
+          <input id="dos-ref" placeholder="Réf. client" style="width:140px">
+          <input id="dos-date" type="date" aria-label="Date des faits dossier">
+          <button type="submit" class="primary">Créer dossier</button>
+          <button type="button" class="secondary" id="dos-refresh">Actualiser</button>
+        </form>
+        <div id="out-dossiers"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Modèles procéduraux déterministes (zéro LLM)</h3>
+        <form id="f-tpl" class="row" style="flex-wrap:wrap;gap:.45rem">
+          <select id="tpl-id">
+            <option value="rescrit_l80b">Rescrit fiscal général (LPF L. 80 B)</option>
+            <option value="reclamation_r190">Réclamation contentieuse (LPF R.* 190-1)</option>
+            <option value="observations_l57">Observations sur rectification (LPF L. 57)</option>
+            <option value="note_client">Note de synthèse client</option>
+          </select>
+          <input id="tpl-client" placeholder="Nom client / raison sociale">
+          <input id="tpl-ref" placeholder="Réf. dossier" style="width:140px">
+          <input id="tpl-date" type="date">
+          <button type="submit" class="primary">Générer brouillon</button>
+        </form>
+        <div id="out-tpl" style="margin-top:.6rem"></div>
+      </div>
+
+      <div class="card">
+        <div class="row spread"><h3 style="margin:0">Veille fiscale (Watchlists)</h3><a href="/api/v1/watchlists/feed.xml" target="_blank" rel="noopener">Flux Atom XML ↗</a></div>
         <form id="f-watch" class="row" style="flex-wrap:wrap;gap:.45rem">
           <select id="w-kind"><option value="keyword">keyword</option><option value="entity">entity</option><option value="bofip_series">bofip_series</option></select>
           <input id="w-pat" class="grow" placeholder="Mot-clé ou ID (ex. fiducie, 150-0 B ter, BOI-IS-BASE)" required>
@@ -629,7 +681,7 @@
               <span class="mono">UTF-8 [${h.citation.start_byte}, ${h.citation.end_byte})</span>
               <span class="mono">score ${fmtScore(h.score)}</span>
             </div>
-            <p class="quote-text">${esc(h.citation.before)}<mark>${esc(h.citation.quote)}</mark>${esc(h.citation.after)}</p>
+            <p class="quote-text">${h.highlight_html ? h.highlight_html : `${esc(h.citation.before)}<mark>${esc(h.citation.quote)}</mark>${esc(h.citation.after)}`}</p>
           </article>
         `;
       }
@@ -680,6 +732,31 @@
             </article>`).join('')
           : '';
         out.innerHTML = bar + hits.map((h) => renderHitCard(h, data.facts_date)).join('') + extHtml;
+        if (data.expanded_query && (data.expanded_query.added_terms || []).length) {
+          out.insertAdjacentHTML('afterbegin', `<div class="alert ok" style="margin-bottom:.5rem">Synonymes fiscaux ajoutés : <span class="mono">${esc(data.expanded_query.added_terms.join(', '))}</span></div>`);
+        }
+        const fc = data.facet_counts && data.facet_counts.corpora ? Object.entries(data.facet_counts.corpora) : [];
+        if (fc.length) {
+          out.insertAdjacentHTML('afterbegin', `<div class="row" style="margin-bottom:.45rem;gap:.35rem;flex-wrap:wrap"><span class="muted">Comptes :</span>${fc.map(([k, v]) => `<span class="badge ${corpusClass(k)}">${esc(k)}: ${v}</span>`).join('')}<span class="muted" style="margin-left:auto">Total : ${data.total_available ?? hits.length}${data.has_more ? ' (+)' : ''}</span></div>`);
+        }
+        if (data.offset > 0 || data.has_more) {
+          const pager = document.createElement('div');
+          pager.className = 'row spread';
+          pager.style.marginTop = '.6rem';
+          if (data.offset > 0) {
+            const prev = document.createElement('button');
+            prev.type = 'button'; prev.className = 'secondary'; prev.textContent = '← Précédent';
+            prev.addEventListener('click', () => runSearchWithOffset(Math.max(0, data.offset - (Number(document.getElementById('l-search').value) || 10))));
+            pager.appendChild(prev);
+          }
+          if (data.has_more) {
+            const next = document.createElement('button');
+            next.type = 'button'; next.className = 'secondary'; next.textContent = 'Suivant →';
+            next.addEventListener('click', () => runSearchWithOffset(data.offset + (Number(document.getElementById('l-search').value) || 10)));
+            pager.appendChild(next);
+          }
+          out.appendChild(pager);
+        }
         out.querySelectorAll('.ext-open-reader').forEach((btn) => btn.addEventListener('click', () => {
           document.getElementById('r-corpus').value = btn.dataset.corpus;
           document.getElementById('r-id').value = btn.dataset.id;
@@ -689,11 +766,14 @@
       }
       document.querySelectorAll('input[name="s-corpus"]').forEach((cb) => cb.addEventListener('change', renderSearchResults));
 
-      document.getElementById('f-search').addEventListener('submit', (e) => {
-        e.preventDefault();
+      function runSearchWithOffset(offset) {
         const query = document.getElementById('q-search').value.trim();
+        if (!query) return;
         const facts_date = document.getElementById('d-search').value || null;
         const limit = Number(document.getElementById('l-search').value) || 10;
+        const sort = document.getElementById('s-sort')?.value || 'relevance';
+        const modified_since = document.getElementById('s-since')?.value || null;
+        const expand_synonyms = document.getElementById('s-syn')?.checked ?? true;
         writeHash({ tab: 'search', q: query, d: facts_date || '' });
         withLoading(document.getElementById('b-search'), document.getElementById('out-search'), async () => {
           const t0 = performance.now();
@@ -708,11 +788,15 @@
           const hasFacets = facets.corpora.length > 0 || facets.jurisdiction || facets.formation || facets.publication_selection || facets.outcome;
           const data = await api('/api/v1/search', {
             method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ query, limit, facts_date, facets: hasFacets ? facets : null })
+            body: JSON.stringify({ query, limit, offset, sort, modified_since, expand_synonyms, facts_date, facets: hasFacets ? facets : null })
           });
           lastSearch = { data, elapsedMs: Math.round(performance.now() - t0) };
           renderSearchResults();
         });
+      }
+      document.getElementById('f-search').addEventListener('submit', (e) => {
+        e.preventDefault();
+        runSearchWithOffset(0);
       });
 
       // 2. Debug tab (score-breakdown table + authority + warnings)
@@ -954,7 +1038,7 @@
                 </div>
                 <span class="muted mono">${esc(u.source_element_path)}</span>
               </div>
-              <div class="legal-prose">${esc(u.display_text)}</div>
+              <div class="legal-prose" data-unit-id="${esc(u.unit_id)}">${esc(u.display_text)}</div>
             </div>`).join('');
           out.innerHTML = `
             <div class="card">
@@ -986,7 +1070,9 @@
                 <button type="button" class="secondary" id="btn-rd-diff">Diff des versions</button>
                 <button type="button" class="secondary" id="btn-rd-backlinks">Qui cite cet article ?</button>
                 <button type="button" class="secondary" id="btn-rd-citations">Liens officiels extraits</button>
+                <button type="button" class="secondary" id="btn-rd-bundle">Vue 360°</button>
                 <button type="button" class="secondary" id="btn-rd-notes">Notes privées cabinet</button>
+                <button type="button" class="secondary" id="btn-rd-pin">Épingler au dossier</button>
               </div>
               <div id="rd-extra" style="margin-top:.65rem"></div>
             </div>
@@ -995,6 +1081,72 @@
           const curId = data.document.source_id;
           const curDate = document.getElementById('r-date').value || '';
           const extra = document.getElementById('rd-extra');
+          // Inline clickable citations via safe UTF-8 byte slicing & DOM text nodes (no raw innerHTML).
+          api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/citations?spans=true`).then((spData) => {
+            const byUnit = new Map();
+            for (const sp of (spData.spans || [])) {
+              if (!byUnit.has(sp.unit_id)) byUnit.set(sp.unit_id, []);
+              byUnit.get(sp.unit_id).push(sp);
+            }
+            const enc = new TextEncoder();
+            const dec = new TextDecoder('utf-8');
+            out.querySelectorAll('.legal-prose[data-unit-id]').forEach((el) => {
+              const list = byUnit.get(el.dataset.unitId);
+              if (!list || !list.length) return;
+              const bytes = enc.encode(el.textContent || '');
+              const frag = document.createDocumentFragment();
+              let cursor = 0;
+              for (const sp of list.sort((a, b) => a.start - b.start)) {
+                if (sp.start < cursor || sp.end > bytes.length) continue;
+                if (sp.start > cursor) frag.appendChild(document.createTextNode(dec.decode(bytes.slice(cursor, sp.start))));
+                const label = dec.decode(bytes.slice(sp.start, sp.end));
+                if (sp.resolved_target) {
+                  const a = document.createElement('button');
+                  a.type = 'button';
+                  a.className = 'link-btn';
+                  a.textContent = label;
+                  a.title = `${sp.resolved_target.corpus}:${sp.resolved_target.source_id}${sp.valid_from ? ' (en vigueur : ' + sp.valid_from + ')' : ''}`;
+                  a.addEventListener('click', () => {
+                    document.getElementById('r-corpus').value = sp.resolved_target.corpus;
+                    document.getElementById('r-id').value = sp.resolved_target.source_id;
+                    loadDocument();
+                  });
+                  frag.appendChild(a);
+                } else if (sp.official_url) {
+                  const a = document.createElement('a');
+                  a.href = sp.official_url; a.target = '_blank'; a.rel = 'noopener';
+                  a.textContent = label;
+                  a.title = 'Référence officielle externe';
+                  frag.appendChild(a);
+                } else {
+                  frag.appendChild(document.createTextNode(label));
+                }
+                cursor = sp.end;
+              }
+              if (cursor < bytes.length) frag.appendChild(document.createTextNode(dec.decode(bytes.slice(cursor))));
+              el.textContent = '';
+              el.appendChild(frag);
+            });
+          }).catch(() => {});
+          document.getElementById('btn-rd-bundle')?.addEventListener('click', async () => {
+            try {
+              const qs = curDate ? `?facts_date=${encodeURIComponent(curDate)}` : '';
+              const b = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/bundle${qs}`);
+              extra.innerHTML = `<div class="card"><strong>Vue 360° — ${esc(b.entity_id)}</strong><pre style="margin-top:.45rem">${esc(JSON.stringify(b, null, 2))}</pre></div>`;
+            } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
+          document.getElementById('btn-rd-pin')?.addEventListener('click', async () => {
+            try {
+              const ds = await api('/api/v1/dossiers');
+              if (!ds.dossiers.length) { extra.innerHTML = '<div class="alert warn">Créez d\'abord un dossier dans l\'onglet Outils &amp; Veille.</div>'; return; }
+              const target = ds.dossiers[0];
+              await api(`/api/v1/dossiers/${encodeURIComponent(target.dossier_id)}/items`, {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ item_kind: 'document', corpus: curCorpus, source_id: curId, payload_json: { title: data.document.title || curId } }),
+              });
+              extra.innerHTML = `<div class="alert ok">Épinglé dans le dossier <strong>${esc(target.title)}</strong>.</div>`;
+            } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
           document.getElementById('btn-rd-diff')?.addEventListener('click', async () => {
             try {
               const fromV = document.getElementById('rd-diff-from')?.value || '';
@@ -1169,6 +1321,18 @@
         const out = document.getElementById('out-corpora');
         await withLoading(document.getElementById('c-load'), out, async () => {
           const corpora = await api('/api/v1/corpora');
+          let healthHtml = '';
+          try {
+            const hl = await api('/api/v1/health/corpus');
+            healthHtml = `<div class="card"><h4>Fiabilité &amp; fraîcheur du corpus</h4>
+              <div class="meta-line">
+                <span>Mode : <span class="badge ok">${esc(hl.retrieval_mode)}</span></span>
+                <span>Espace embeddings : <span class="mono">${esc(hl.active_embedding_space || 'aucun')}</span> (${hl.embedded_chunks}/${hl.total_chunks} — ${hl.embedding_coverage_pct}%)</span>
+                <span>Crossref résolus : <strong>${hl.crossref.resolved}</strong> · ambigus : ${hl.crossref.ambiguous} · externes : ${hl.crossref.external} · non résolus : ${hl.crossref.unresolved}</span>
+              </div>
+              <div class="table-wrap" style="margin-top:.5rem"><table><thead><tr><th>Corpus</th><th>Dernière pub.</th><th>Dernier ingest</th><th>Âge (j)</th><th>% sans valid_from</th></tr></thead><tbody>${(hl.corpora || []).map((c) => `<tr><td><span class="badge ${corpusClass(c.corpus)}">${esc(c.corpus)}</span></td><td class="mono">${esc(c.latest_publication_date || '—')}</td><td class="mono">${esc((c.latest_ingest_at || '—').slice(0, 10))}</td><td class="num">${c.days_since_latest_ingest ?? '—'}</td><td class="num">${c.missing_valid_from_pct}%</td></tr>`).join('')}</tbody></table></div>
+            </div>`;
+          } catch (_) {}
           let metricsHtml = '';
           try {
             const metrics = await api('/metrics', { raw: true });
@@ -1198,7 +1362,7 @@
                   <tbody>${corpora.map((c) => `<tr><td><span class="badge ${corpusClass(c.corpus)}">${esc(c.corpus)}</span></td><td class="num">${fmtNum(c.documents)}</td><td class="num">${fmtNum(c.versions)}</td><td class="num">${fmtNum(c.units)}</td><td class="num">${fmtNum(c.chunks)}</td><td class="num">${fmtNum(c.artifacts)}</td></tr>`).join('')}</tbody>
                 </table>
               </div>
-            </div>` + metricsHtml;
+            </div>` + healthHtml + metricsHtml;
         });
       }
       document.getElementById('c-load').addEventListener('click', loadCorpora);
@@ -1291,8 +1455,15 @@
         pfu: ['Dividendes bruts (€)', 'TMI barème (0–0.45)', '10000', '0.30'],
         is: ['Bénéfice fiscal (€)', 'CA HT (€)', '100000', '500000'],
         ir: ['Revenu net imposable (€)', 'Nombre de parts (>=1)', '40000', '1'],
+        ir_complete: ['Revenu net imposable (€)', 'Nombre de parts (>=1)', '40000', '1'],
         tva: ['CA année N (€)', 'CA année N-1 (€)', '39000', '35000'],
+        tva_acomptes: ['TVA due N-1 (€)', 'Inutilisé', '10000', '0'],
         micro: ['CA annuel (€)', 'Inutilisé', '50000', '0'],
+        structure: ['CA HT (€)', 'Frais déductibles (€)', '100000', '10000'],
+        reprise: ['Année imposition (ex. 2024)', 'Inutilisé', '2024', '0'],
+        reclamation: ['Année (ex. 2025)', 'Mois (ex. 4)', '2025', '4'],
+        rectification: ['Année réception (ex. 2026)', 'Mois (ex. 3)', '2026', '3'],
+        penalties: ['Principal (€)', 'Mois de retard', '10000', '12'],
       };
       document.getElementById('calc-kind')?.addEventListener('change', (ev) => {
         const h = calcHints[ev.target.value];
@@ -1304,23 +1475,107 @@
       });
       document.getElementById('calc-run')?.addEventListener('click', async () => {
         const kind = document.getElementById('calc-kind').value;
-        const v1Raw = document.getElementById('calc-v1').value;
-        const v2Raw = document.getElementById('calc-v2').value;
-        const v1 = Number(v1Raw);
-        const v2 = Number(v2Raw);
+        const v1 = Number(document.getElementById('calc-v1').value);
+        const v2 = Number(document.getElementById('calc-v2').value);
         const tax_year = Number(document.getElementById('calc-year').value) || 2026;
         const activity = document.getElementById('calc-act').value;
+        const pad2 = (n) => String(Math.max(1, Math.min(12, Math.round(n) || 1))).padStart(2, '0');
         const payloads = {
           pfu: { gross_dividend_eur: v1, marginal_ir_rate: v2, tax_year },
           is: { fiscal_profit_eur: v1, turnover_ht_eur: v2, owned_75pct_by_individuals: true, capital_fully_paid: true, tax_year },
           ir: { net_taxable_income_eur: v1, parts: v2, tax_year },
+          ir_complete: { net_taxable_income_eur: v1, parts: v2, couple: v2 >= 2, tax_year },
           tva: { activity, turnover_n_minus_1_eur: v2, turnover_n_eur: v1, tax_year },
+          tva_acomptes: { tva_due_n_minus_1_eur: v1 },
           micro: { activity, annual_turnover_eur: v1, tax_year },
+          structure: { turnover_ht_eur: v1, deductible_expenses_eur: v2, activity, tax_year, taux_micro_social: 0.246, taux_cotisations_tns: 0.45, taux_charges_patronales_sasu: 0.42, taux_charges_salariales_sasu: 0.22, sasu_remuneration_share: 0.5, marginal_ir_rate: 0.30 },
+          reprise: { tax_type: 'is', tax_year: Math.round(v1), activite_occulte: false, omission_declaration: false },
+          reclamation: { event_date: `${Math.round(v1)}-${pad2(v2)}-15`, request_sursis: false, local_tax: false },
+          rectification: { received_date: `${Math.round(v1)}-${pad2(v2)}-01`, procedure: 'contradictoire', request_prorogation: true },
+          penalties: { principal_eur: v1, months_late: Math.max(0, Math.round(v2)), spontaneous_regularization: false, majoration_kind: 'none' },
         };
         const out = document.getElementById('out-calc');
         try {
           const res = await api(`/api/v1/calculators/${kind}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payloads[kind]) });
           out.innerHTML = `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      });
+
+      // Audit de citations (#v6.1)
+      document.getElementById('f-audit')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const text = document.getElementById('aud-text').value.trim();
+        const facts_date = document.getElementById('aud-date').value || null;
+        const out = document.getElementById('out-audit');
+        if (!text) return;
+        try {
+          const res = await api('/api/v1/audit-citations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, facts_date }) });
+          out.innerHTML = `<div class="row" style="gap:.4rem;flex-wrap:wrap;margin-bottom:.45rem"><span class="badge ok">actives: ${res.summary.active}</span><span class="badge warn">modifiées: ${res.summary.modified_since_facts_date}</span><span class="badge warn">abrogées: ${res.summary.abrogated}</span><span class="badge">ambiguës: ${res.summary.ambiguous}</span><span class="badge">externes: ${res.summary.external_only}</span><span class="badge">non résolues: ${res.summary.unresolved}</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Citation</th><th>Statut</th><th>Cible</th><th>Alertes</th></tr></thead><tbody>${(res.items || []).map((it) => `<tr><td>${esc(it.raw_surface)}</td><td><span class="badge">${esc(it.status)}</span></td><td>${it.source_id ? `${esc(it.corpus)}:${esc(it.source_id)}` : (it.official_url ? `<a href="${esc(it.official_url)}" target="_blank" rel="noopener">Officiel ↗</a>` : '—')}</td><td>${esc((it.warnings || []).join(' ; '))}</td></tr>`).join('')}</tbody></table></div>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      });
+
+      // Dossiers clients (#v6.3)
+      async function refreshDossiers() {
+        const out = document.getElementById('out-dossiers');
+        try {
+          const res = await api('/api/v1/dossiers');
+          out.innerHTML = res.dossiers.length
+            ? `<table><thead><tr><th>Dossier</th><th>Réf.</th><th>Date faits</th><th>Actions</th></tr></thead><tbody>${res.dossiers.map((d) => `<tr><td><strong>${esc(d.title)}</strong></td><td class="mono">${esc(d.client_ref || '—')}</td><td class="mono">${esc(d.facts_date || '—')}</td><td class="row" style="gap:.3rem"><button type="button" class="secondary dos-drift" data-id="${esc(d.dossier_id)}">Dérive</button><button type="button" class="secondary dos-exp" data-id="${esc(d.dossier_id)}">Exporter MD</button><button type="button" class="secondary dos-del" data-id="${esc(d.dossier_id)}">Suppr.</button></td></tr>`).join('')}</tbody></table>`
+            : '<p class="muted">Aucun dossier client créé.</p>';
+          out.querySelectorAll('.dos-del').forEach((btn) => btn.addEventListener('click', async () => {
+            try { await api(`/api/v1/dossiers/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' }); refreshDossiers(); }
+            catch (err) { out.insertAdjacentHTML('beforeend', `<div class="alert err">${esc(err.message)}</div>`); }
+          }));
+          out.querySelectorAll('.dos-drift').forEach((btn) => btn.addEventListener('click', async () => {
+            try {
+              const dr = await api(`/api/v1/dossiers/${encodeURIComponent(btn.dataset.id)}/drift`);
+              out.insertAdjacentHTML('beforeend', `<pre style="margin-top:.45rem">${esc(JSON.stringify(dr, null, 2))}</pre>`);
+            } catch (err) { out.insertAdjacentHTML('beforeend', `<div class="alert err">${esc(err.message)}</div>`); }
+          }));
+          out.querySelectorAll('.dos-exp').forEach((btn) => btn.addEventListener('click', async () => {
+            try {
+              const md = await api(`/api/v1/dossiers/${encodeURIComponent(btn.dataset.id)}/export`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: 'markdown' }), raw: true });
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+              a.download = 'dossier-fiscal.md'; a.click();
+            } catch (err) { out.insertAdjacentHTML('beforeend', `<div class="alert err">${esc(err.message)}</div>`); }
+          }));
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      }
+      document.getElementById('dos-refresh')?.addEventListener('click', refreshDossiers);
+      document.getElementById('f-dossier')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          await api('/api/v1/dossiers', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              title: document.getElementById('dos-title').value.trim(),
+              client_ref: document.getElementById('dos-ref').value.trim(),
+              facts_date: document.getElementById('dos-date').value || null,
+            }),
+          });
+          document.getElementById('dos-title').value = '';
+          refreshDossiers();
+        } catch (err) { document.getElementById('out-dossiers').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+      });
+
+      // Modèles procéduraux (#v6.5)
+      document.getElementById('f-tpl')?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const tid = document.getElementById('tpl-id').value;
+        const out = document.getElementById('out-tpl');
+        try {
+          const res = await api(`/api/v1/templates/${encodeURIComponent(tid)}/render`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              client_name: document.getElementById('tpl-client').value.trim() || null,
+              dossier_ref: document.getElementById('tpl-ref').value.trim() || null,
+              facts_date: document.getElementById('tpl-date').value || null,
+              format: 'json',
+            }),
+          });
+          out.innerHTML = `<div class="meta-line">SHA-256 : <span class="mono">${esc(res.input_digest)}</span></div><pre>${esc(res.markdown)}</pre>`;
         } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       });
       document.getElementById('cal-load')?.addEventListener('click', async () => {

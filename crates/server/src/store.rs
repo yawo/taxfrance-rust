@@ -965,6 +965,290 @@ impl AppStore {
             Self::Postgres(pg) => Ok(pg.delete_cabinet_note(&note_id).await?),
         }
     }
+
+    // ---- Private client dossier workspaces (schema v6) ----
+
+    pub async fn list_dossiers(
+        &self,
+    ) -> Result<Vec<frenchadmin_store_sqlite::dossiers::DossierRecord>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.list_dossiers()).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .list_dossiers()
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::dossiers::DossierRecord {
+                    dossier_id: r.dossier_id,
+                    title: r.title,
+                    client_ref: r.client_ref,
+                    facts_date: r.facts_date,
+                    summary: r.summary,
+                    created_by: r.created_by,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn get_dossier(
+        &self,
+        dossier_id: String,
+    ) -> Result<Option<frenchadmin_store_sqlite::dossiers::DossierDetail>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.get_dossier(&dossier_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.get_dossier(&dossier_id).await?.map(|d| {
+                frenchadmin_store_sqlite::dossiers::DossierDetail {
+                    dossier: frenchadmin_store_sqlite::dossiers::DossierRecord {
+                        dossier_id: d.dossier.dossier_id,
+                        title: d.dossier.title,
+                        client_ref: d.dossier.client_ref,
+                        facts_date: d.dossier.facts_date,
+                        summary: d.dossier.summary,
+                        created_by: d.dossier.created_by,
+                        created_at: d.dossier.created_at,
+                        updated_at: d.dossier.updated_at,
+                    },
+                    items: d
+                        .items
+                        .into_iter()
+                        .map(|i| frenchadmin_store_sqlite::dossiers::DossierItemRecord {
+                            item_id: i.item_id,
+                            dossier_id: i.dossier_id,
+                            item_kind: i.item_kind,
+                            corpus: i.corpus,
+                            source_id: i.source_id,
+                            pinned_version_id: i.pinned_version_id,
+                            pinned_content_digest: i.pinned_content_digest,
+                            payload_json: i.payload_json,
+                            created_at: i.created_at,
+                        })
+                        .collect(),
+                }
+            })),
+        }
+    }
+
+    pub async fn create_dossier(
+        &self,
+        input: frenchadmin_store_sqlite::dossiers::NewDossier,
+    ) -> Result<frenchadmin_store_sqlite::dossiers::DossierRecord, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.create_dossier(&input)).await?)
+            }
+            Self::Postgres(pg) => {
+                let r = pg
+                    .create_dossier(
+                        &input.title,
+                        &input.client_ref,
+                        input.facts_date,
+                        &input.summary,
+                        &input.created_by,
+                    )
+                    .await?;
+                Ok(frenchadmin_store_sqlite::dossiers::DossierRecord {
+                    dossier_id: r.dossier_id,
+                    title: r.title,
+                    client_ref: r.client_ref,
+                    facts_date: r.facts_date,
+                    summary: r.summary,
+                    created_by: r.created_by,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })
+            }
+        }
+    }
+
+    pub async fn update_dossier(
+        &self,
+        dossier_id: String,
+        patch: frenchadmin_store_sqlite::dossiers::UpdateDossier,
+    ) -> Result<Option<frenchadmin_store_sqlite::dossiers::DossierRecord>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.update_dossier(&dossier_id, &patch)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .update_dossier(
+                    &dossier_id,
+                    patch.title.as_deref(),
+                    patch.client_ref.as_deref(),
+                    patch.facts_date,
+                    patch.summary.as_deref(),
+                )
+                .await?
+                .map(|r| frenchadmin_store_sqlite::dossiers::DossierRecord {
+                    dossier_id: r.dossier_id,
+                    title: r.title,
+                    client_ref: r.client_ref,
+                    facts_date: r.facts_date,
+                    summary: r.summary,
+                    created_by: r.created_by,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                })),
+        }
+    }
+
+    pub async fn delete_dossier(&self, dossier_id: String) -> Result<bool, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.delete_dossier(&dossier_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.delete_dossier(&dossier_id).await?),
+        }
+    }
+
+    pub async fn add_dossier_item(
+        &self,
+        dossier_id: String,
+        item: frenchadmin_store_sqlite::dossiers::NewDossierItem,
+    ) -> Result<frenchadmin_store_sqlite::dossiers::DossierItemRecord, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.add_dossier_item(&dossier_id, &item)).await?)
+            }
+            Self::Postgres(pg) => {
+                let r = pg
+                    .add_dossier_item(
+                        &dossier_id,
+                        &item.item_kind,
+                        item.corpus.as_deref(),
+                        item.source_id.as_deref(),
+                        item.pinned_version_id.as_deref(),
+                        item.pinned_content_digest.as_deref(),
+                        &item.payload_json,
+                    )
+                    .await?;
+                Ok(frenchadmin_store_sqlite::dossiers::DossierItemRecord {
+                    item_id: r.item_id,
+                    dossier_id: r.dossier_id,
+                    item_kind: r.item_kind,
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    pinned_version_id: r.pinned_version_id,
+                    pinned_content_digest: r.pinned_content_digest,
+                    payload_json: r.payload_json,
+                    created_at: r.created_at,
+                })
+            }
+        }
+    }
+
+    pub async fn delete_dossier_item(
+        &self,
+        dossier_id: String,
+        item_id: String,
+    ) -> Result<bool, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.delete_dossier_item(&dossier_id, &item_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.delete_dossier_item(&dossier_id, &item_id).await?),
+        }
+    }
+
+    pub async fn dossier_drift(
+        &self,
+        dossier_id: String,
+    ) -> Result<Vec<frenchadmin_store_sqlite::dossiers::DossierDriftItem>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.dossier_drift(&dossier_id)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .dossier_drift(&dossier_id)
+                .await?
+                .into_iter()
+                .map(|r| frenchadmin_store_sqlite::dossiers::DossierDriftItem {
+                    item_id: r.item_id,
+                    corpus: r.corpus,
+                    source_id: r.source_id,
+                    pinned_version_id: r.pinned_version_id,
+                    latest_version_id: r.latest_version_id,
+                    pinned_content_digest: r.pinned_content_digest,
+                    latest_content_digest: r.latest_content_digest,
+                    latest_status: r.latest_status,
+                    drift_kind: r.drift_kind,
+                })
+                .collect()),
+        }
+    }
+
+    pub async fn dossiers_referencing_document(
+        &self,
+        corpus: String,
+        source_id: String,
+    ) -> Result<Vec<(String, String)>, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(
+                    blocking_sqlite(move || s.dossiers_referencing_document(&corpus, &source_id))
+                        .await?,
+                )
+            }
+            Self::Postgres(pg) => Ok(pg
+                .dossiers_referencing_document(&corpus, &source_id)
+                .await?),
+        }
+    }
+
+    pub async fn corpus_health_report(
+        &self,
+    ) -> Result<frenchadmin_store_sqlite::practitioner::CorpusHealthReport, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.corpus_health_report()).await?)
+            }
+            Self::Postgres(pg) => {
+                let r = pg.corpus_health_report().await?;
+                Ok(frenchadmin_store_sqlite::practitioner::CorpusHealthReport {
+                    retrieval_mode: r.retrieval_mode,
+                    active_embedding_space: r.active_embedding_space,
+                    total_chunks: r.total_chunks,
+                    embedded_chunks: r.embedded_chunks,
+                    embedding_coverage_pct: r.embedding_coverage_pct,
+                    corpora: r
+                        .corpora
+                        .into_iter()
+                        .map(
+                            |c| frenchadmin_store_sqlite::practitioner::CorpusHealthRow {
+                                corpus: c.corpus,
+                                documents: c.documents,
+                                latest_publication_date: c.latest_publication_date,
+                                latest_ingest_at: c.latest_ingest_at,
+                                days_since_latest_ingest: c.days_since_latest_ingest,
+                                missing_valid_from_pct: c.missing_valid_from_pct,
+                            },
+                        )
+                        .collect(),
+                    supplementary_counts: r.supplementary_counts,
+                    crossref: frenchadmin_store_sqlite::practitioner::CrossrefHealthSummary {
+                        resolved: r.crossref.resolved,
+                        ambiguous: r.crossref.ambiguous,
+                        external: r.crossref.external,
+                        unresolved: r.crossref.unresolved,
+                    },
+                })
+            }
+        }
+    }
 }
 
 fn pg_hit_to_record(h: frenchadmin_store_postgres::extensions::PgSearchHitFull) -> SearchHitRecord {

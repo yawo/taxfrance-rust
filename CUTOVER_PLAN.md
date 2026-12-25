@@ -38,6 +38,7 @@ Official open-data archives downloaded 2026-12-25:
 - Cross-backend parity: `tiny-golden.toml` produced identical subset fingerprint `1b192a5169c4f8552e9bd04cbf9b9c43e11757fbd65f86a430c0178b8ec96119` on both SQLite and PostgreSQL.
 - `scripts/pg_backup_drill.sh` passed live (`schema=4,docs=7,vers=7,units=8,chunks=34,vecs=14,edges=22,mentions=92`, dump `214,647 bytes`, SHA-256 `4c81089277ff6b97373cba8789b0cdbe4af0600da5e415c42b992e6dd520a8fe`).
 - `cargo test -p frenchadmin-store-postgres --test conformance` passed live (`0.28s`).
+- **Schema v6 re-verification (2026-12-25, live PG 18.4 + pgvector):** fixed fresh-DB `schema_version()` check (`to_regclass('schema_meta') IS NOT NULL`), passed `cargo test -p frenchadmin-store-postgres --test conformance` (**1 passed, 4.63s**, covering `dossier`, `dossier_item`, `dossier_drift`, `dossiers_referencing_document`, and `corpus_health_report`), and passed `scripts/pg_backup_drill.sh` (`schema=6,docs=1,vers=1,units=1,chunks=1,vecs=1,edges=1,mentions=0,watches=0,ext=0,notes=0,dossiers=0,dossier_items=0`, dump `50,945 bytes`, SHA-256 `1ea08419c6c1ce8ad4f46245fe15e90fcd738be4e822f8224b5452a7fcda77c2`).
 
 ## Remaining External / Human-Gated Items (Before Retiring Python)
 

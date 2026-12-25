@@ -8,6 +8,14 @@ CORPUS="${1:?usage: sync_deltas.sh <legi|bofip|jade> <archive-path> [sha256]}"
 ARCHIVE="${2:?usage: sync_deltas.sh <legi|bofip|jade> <archive-path> [sha256]}"
 SHA256="${3:-}"
 
+if [[ "${AUTO_FETCH:-0}" == "1" ]]; then
+  : "${FETCH_URL:?FETCH_URL is required when AUTO_FETCH=1}"
+  : "${FETCH_SOURCE:=dila-deltas}"
+  ARCHIVE_DIR="$(dirname "$ARCHIVE")"
+  ARCHIVE_NAME="$(basename "$ARCHIVE")"
+  "$BIN" fetch "$FETCH_SOURCE" --url "$FETCH_URL" --out "$ARCHIVE_DIR" --filename "$ARCHIVE_NAME"
+fi
+
 ARGS=(sync --corpus "$CORPUS" --archive "$ARCHIVE" --run-watch)
 if [[ "${ALLOW_PARTIAL:-0}" == "1" ]]; then
   ARGS+=(--allow-partial)

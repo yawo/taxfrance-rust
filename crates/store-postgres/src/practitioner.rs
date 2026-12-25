@@ -687,4 +687,161 @@ impl PostgresStore {
         }
         Ok(hits)
     }
+
+    pub async fn corpus_health_report(&self) -> Result<PgCorpusHealthReport, PgStoreError> {
+        let today = Utc::now().date_naive();
+        let rows = self
+            .client
+            .query(
+                "SELECT d.corpus,
+                        COUNT(DISTINCT d.document_pk),
+                        MAX(v.publication_date),
+                        SUM(CASE WHEN v.valid_from IS NULL THEN 1 ELSE 0 END),
+                        COUNT(v.version_pk)
+                 FROM legal_document d
+                 LEFT JOIN document_version v ON v.document_pk = d.document_pk
+                 GROUP BY d.corpus
+                 ORDER BY d.corpus ASC",
+                &[],
+            )
+            .await?;
+        let mut corpora = Vec::new();
+        for r in rows {
+            let corpus: String = r.get(0);
+            let documents: i64 = r.get(1);
+            let latest_pub = r.get::<_, Option<NaiveDate>>(2).map(|d| d.to_string());
+            let missing_vf: i64 = r.get(3);
+            let total_ver: i64 = r.get(4);
+            let missing_pct = if total_ver > 0 {
+                ((missing_vf as f64 / total_ver as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+            let ing: Option<DateTime<Utc>> = self
+                .client
+                .query_opt(
+                    "SELECT MAX(COALESCE(finished_at, started_at)) FROM ingest_run WHERE corpus = $1",
+                    &[&corpus],
+                )
+                .await?
+                .and_then(|x| x.get(0));
+            let days = ing.map(|dt| (today - dt.date_naive()).num_days().max(0));
+            corpora.push(PgCorpusHealthRow {
+                corpus,
+                documents,
+                latest_publication_date: latest_pub,
+                latest_ingest_at: ing.map(|dt| dt.to_rfc3339()),
+                days_since_latest_ingest: days,
+                missing_valid_from_pct: missing_pct,
+            });
+        }
+
+        let mut crossref = PgCrossrefHealthSummary::default();
+        for r in self
+            .client
+            .query(
+                "SELECT resolution_status, COUNT(*) FROM reference_mention GROUP BY resolution_status",
+                &[],
+            )
+            .await?
+        {
+            let st: String = r.get(0);
+            let n: i64 = r.get(1);
+            match st.as_str() {
+                "resolved" | "reviewed" => crossref.resolved += n,
+                "ambiguous" => crossref.ambiguous += n,
+                "external" => crossref.external += n,
+                _ => crossref.unresolved += n,
+            }
+        }
+
+        let mut supplementary_counts = std::collections::BTreeMap::new();
+        for c in ExtCorpus::ALL {
+            supplementary_counts.insert(c.as_str().to_owned(), 0i64);
+        }
+        for r in self
+            .client
+            .query(
+                "SELECT corpus, COUNT(*) FROM supplementary_document GROUP BY corpus",
+                &[],
+            )
+            .await?
+        {
+            supplementary_counts.insert(r.get(0), r.get(1));
+        }
+
+        let total_chunks: i64 = self
+            .client
+            .query_one("SELECT COUNT(*) FROM chunk", &[])
+            .await?
+            .get(0);
+        let active_space: Option<String> = self
+            .client
+            .query_opt(
+                "SELECT space_id FROM embedding_space WHERE state = 'active' LIMIT 1",
+                &[],
+            )
+            .await?
+            .map(|r| r.get(0));
+        let embedded_chunks: i64 = match active_space.as_deref() {
+            Some(sid) => self
+                .client
+                .query_one(
+                    "SELECT COUNT(*) FROM chunk_vector_bge_m3 WHERE space_id = $1",
+                    &[&sid],
+                )
+                .await?
+                .get(0),
+            None => 0,
+        };
+        let coverage_pct = if total_chunks > 0 {
+            ((embedded_chunks as f64 / total_chunks as f64) * 1000.0).round() / 10.0
+        } else {
+            0.0
+        };
+        Ok(PgCorpusHealthReport {
+            retrieval_mode: if active_space.is_some() && embedded_chunks > 0 {
+                "hybrid_rrf".to_owned()
+            } else {
+                "fts_only".to_owned()
+            },
+            active_embedding_space: active_space,
+            total_chunks,
+            embedded_chunks,
+            embedding_coverage_pct: coverage_pct,
+            corpora,
+            supplementary_counts,
+            crossref,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PgCrossrefHealthSummary {
+    pub resolved: i64,
+    pub ambiguous: i64,
+    pub external: i64,
+    pub unresolved: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PgCorpusHealthRow {
+    pub corpus: String,
+    pub documents: i64,
+    pub latest_publication_date: Option<String>,
+    pub latest_ingest_at: Option<String>,
+    pub days_since_latest_ingest: Option<i64>,
+    pub missing_valid_from_pct: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PgCorpusHealthReport {
+    pub retrieval_mode: String,
+    pub active_embedding_space: Option<String>,
+    pub total_chunks: i64,
+    pub embedded_chunks: i64,
+    pub embedding_coverage_pct: f64,
+    pub corpora: Vec<PgCorpusHealthRow>,
+    pub supplementary_counts: std::collections::BTreeMap<String, i64>,
+    pub crossref: PgCrossrefHealthSummary,
 }

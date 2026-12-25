@@ -334,16 +334,19 @@ async fn practitioner_endpoints_work_end_to_end() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(pub_search["hits"].as_array().unwrap().len(), 0);
 
-    // #6 MCP exposes 11 tools with inputSchema on the 4 new practitioner tools
+    // #6 + v6: MCP exposes 14 tools with inputSchema on all practitioner & v6 tools
     let tools = handle_method(&store, "tools/list", &json!({})).unwrap();
     let arr = tools["tools"].as_array().unwrap();
     let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 11);
+    assert_eq!(names.len(), 14);
     for tname in [
         "diff_document_versions",
         "get_reverse_citations",
         "lookup_citation",
         "build_evidence_pack",
+        "audit_citations",
+        "check_opposability",
+        "get_article_bundle",
     ] {
         let entry = arr.iter().find(|t| t["name"] == tname).unwrap();
         assert!(

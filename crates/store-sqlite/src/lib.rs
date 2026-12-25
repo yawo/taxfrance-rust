@@ -1,6 +1,7 @@
 //! SQLite storage adapter for the dev profile.
 
 pub mod crossref_index;
+pub mod dossiers;
 pub mod extensions;
 pub mod practitioner;
 pub mod schema;

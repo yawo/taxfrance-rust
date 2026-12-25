@@ -127,6 +127,35 @@ enum Command {
     },
     /// Incremental pipeline: ingest -> crossref-index -> optional embed -> watch diff.
     Sync(SyncArgs),
+    /// Audit all legal citations in a local draft file against the corpus (never persisted).
+    Audit {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        facts_date: Option<String>,
+        #[arg(long, default_value = "md")]
+        format: String,
+    },
+    /// Download official Open Licence 2.0 delta archives with SHA-256 verification.
+    Fetch {
+        /// Source: `dila-deltas`, `bofip`, or `judilibre` (requires PISTE_API_KEY).
+        source: String,
+        /// Explicit official HTTPS URL on an allowlisted domain.
+        #[arg(long)]
+        url: String,
+        /// Destination directory (default: `state/downloads`).
+        #[arg(long, default_value = "state/downloads")]
+        out: PathBuf,
+        /// Local filename to save under `--out`.
+        #[arg(long)]
+        filename: String,
+        /// Optional expected SHA-256 hex checksum.
+        #[arg(long)]
+        sha256: Option<String>,
+        /// Maximum allowed bytes (default: 512 MiB).
+        #[arg(long, default_value_t = frenchadmin_pipeline::fetch::DEFAULT_MAX_DOWNLOAD_BYTES)]
+        max_bytes: u64,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -153,6 +182,18 @@ enum WatchCommand {
         since_run_id: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// Generate a veille fiscale digest (Atom 1.0 XML, Markdown, or HTML) with inline diff previews.
+    Digest {
+        #[arg(long)]
+        since_run_id: Option<String>,
+        #[arg(long, default_value = "md")]
+        format: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Include private affected dossier titles (local CLI only; never use for shared Atom feeds).
+        #[arg(long)]
+        include_dossiers: bool,
     },
 }
 
@@ -213,6 +254,89 @@ enum CalcCommand {
     Calendar {
         #[arg(long)]
         regime: Option<String>,
+        #[arg(long, default_value = "json")]
+        format: String,
+        #[arg(long, default_value_t = 2026)]
+        year: i32,
+    },
+    /// Complete IR 2026 (décote, plafonnement QF, CEHR).
+    IrComplete {
+        #[arg(long)]
+        income: f64,
+        #[arg(long, default_value_t = 1.0)]
+        parts: f64,
+        #[arg(long)]
+        couple: bool,
+        #[arg(long)]
+        rfr: Option<f64>,
+        #[arg(long, default_value_t = 2026)]
+        year: u32,
+    },
+    /// TVA régime réel simplifié (CA12) installments: 55% July / 40% December (CGI art. 287).
+    TvaAcomptes {
+        #[arg(long)]
+        tva_n1: f64,
+    },
+    /// Side-by-side Micro vs EURL (IS) vs SASU (IS) with explicit editable social rates.
+    Structure {
+        #[arg(long)]
+        turnover: f64,
+        #[arg(long, default_value_t = 0.0)]
+        expenses: f64,
+        #[arg(long, default_value = "liberale_bnc")]
+        activity: String,
+        #[arg(long, default_value_t = 0.246)]
+        taux_micro_social: f64,
+        #[arg(long, default_value_t = 0.45)]
+        taux_tns: f64,
+        #[arg(long, default_value_t = 0.42)]
+        taux_patronales: f64,
+        #[arg(long, default_value_t = 0.22)]
+        taux_salariales: f64,
+        #[arg(long, default_value_t = 0.5)]
+        remuneration_share: f64,
+        #[arg(long, default_value_t = 0.30)]
+        marginal_ir: f64,
+    },
+    /// LPF droit de reprise / prescription deadline.
+    Reprise {
+        #[arg(long)]
+        tax_type: String,
+        #[arg(long)]
+        tax_year: i32,
+        #[arg(long)]
+        occulte: bool,
+        #[arg(long)]
+        omission: bool,
+    },
+    /// LPF réclamation contentieuse deadline (R.* 196-1 / R.* 196-2).
+    Reclamation {
+        #[arg(long)]
+        event_date: String,
+        #[arg(long)]
+        sursis: bool,
+        #[arg(long)]
+        local_tax: bool,
+    },
+    /// LPF proposition de rectification response deadline (art. L. 57).
+    Rectification {
+        #[arg(long)]
+        received_date: String,
+        #[arg(long, default_value = "contradictoire")]
+        procedure: String,
+        #[arg(long)]
+        prorogation: bool,
+    },
+    /// CGI interest for late payment (art. 1727) & majorations (art. 1728/1729).
+    Penalties {
+        #[arg(long)]
+        principal: f64,
+        #[arg(long)]
+        months: u32,
+        #[arg(long)]
+        spontaneous: bool,
+        #[arg(long, default_value = "none")]
+        majoration: String,
     },
 }
 
@@ -1198,7 +1322,147 @@ async fn run() -> Result<()> {
                         }
                     }
                 }
+                WatchCommand::Digest {
+                    since_run_id,
+                    format,
+                    out,
+                    include_dossiers,
+                } => {
+                    let matches = store.watch_diff(since_run_id).await?;
+                    let mut entries = Vec::with_capacity(matches.len());
+                    for m in matches {
+                        let mut word_changes_preview = Vec::new();
+                        if let Ok(c) = m.corpus.parse::<Corpus>()
+                            && let Ok(Some(view)) = store.get_document(c, m.source_id.clone()).await
+                            && view.versions.len() >= 2
+                        {
+                            let bv = &view.versions[view.versions.len() - 2];
+                            let av = &view.versions[view.versions.len() - 1];
+                            let body_for = |vid| {
+                                view.units
+                                    .iter()
+                                    .filter(|u| u.unit.version_id == Some(vid))
+                                    .map(|u| u.unit.display_text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            };
+                            let d = frenchadmin_domain::diff_text(
+                                &body_for(bv.version_id),
+                                &body_for(av.version_id),
+                            );
+                            word_changes_preview = d.word_changes.into_iter().take(3).collect();
+                        }
+                        let affected_dossiers = if include_dossiers {
+                            store
+                                .dossiers_referencing_document(
+                                    m.corpus.clone(),
+                                    m.source_id.clone(),
+                                )
+                                .await
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        entries.push(frenchadmin_retrieval::WatchDigestEntry {
+                            watch_id: m.watch_id,
+                            label: m.label,
+                            pattern: m.pattern,
+                            match_reason: m.match_reason,
+                            corpus: m.corpus,
+                            source_id: m.source_id,
+                            title: m.title,
+                            observed_at: m.observed_at,
+                            word_changes_preview,
+                            affected_dossiers,
+                        });
+                    }
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let rendered = match format.to_ascii_lowercase().as_str() {
+                        "atom" | "xml" => frenchadmin_retrieval::render_watch_atom(
+                            "FrenchAdmin — Veille Fiscale",
+                            &now,
+                            &entries,
+                        ),
+                        "html" => frenchadmin_retrieval::render_watch_html(
+                            "FrenchAdmin — Veille Fiscale",
+                            &entries,
+                        ),
+                        _ => frenchadmin_retrieval::render_watch_markdown(
+                            "FrenchAdmin — Veille Fiscale",
+                            &entries,
+                        ),
+                    };
+                    if let Some(path) = out {
+                        std::fs::write(&path, &rendered)?;
+                        println!(
+                            "wrote digest ({} entries) to {}",
+                            entries.len(),
+                            path.display()
+                        );
+                    } else {
+                        print!("{rendered}");
+                    }
+                }
             }
+        }
+        Command::Audit {
+            file,
+            facts_date,
+            format,
+        } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("read audit file {}", file.display()))?;
+            if text.len() > frenchadmin_retrieval::MAX_AUDIT_INPUT_BYTES {
+                anyhow::bail!(
+                    "audit input exceeds {} bytes",
+                    frenchadmin_retrieval::MAX_AUDIT_INPUT_BYTES
+                );
+            }
+            let parsed_date = match facts_date.as_deref() {
+                Some(s) if !s.trim().is_empty() => Some(
+                    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .with_context(|| format!("invalid --facts-date {s:?}"))?,
+                ),
+                _ => None,
+            };
+            let app_store = open_app_store(&config, &db).await?;
+            let report = frenchadmin_server::routes_practitioner::run_citation_audit(
+                &app_store,
+                &text,
+                parsed_date,
+            )
+            .await?;
+            if matches!(format.to_ascii_lowercase().as_str(), "json") {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", frenchadmin_retrieval::render_audit_markdown(&report));
+            }
+        }
+        Command::Fetch {
+            source,
+            url,
+            out,
+            filename,
+            sha256,
+            max_bytes,
+        } => {
+            let src = match source.to_ascii_lowercase().as_str() {
+                "dila-deltas" | "dila" => frenchadmin_pipeline::fetch::FetchSource::DilaDeltas,
+                "bofip" => frenchadmin_pipeline::fetch::FetchSource::Bofip,
+                "judilibre" => frenchadmin_pipeline::fetch::FetchSource::Judilibre,
+                other => anyhow::bail!(
+                    "unknown fetch source {other:?}; expected dila-deltas, bofip, or judilibre"
+                ),
+            };
+            let manifest = frenchadmin_pipeline::fetch::fetch_official_artifact(
+                src,
+                &url,
+                &out,
+                &filename,
+                sha256.as_deref(),
+                max_bytes,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&manifest)?);
         }
         Command::Calc { command } => {
             use frenchadmin_domain::calculators::*;
@@ -1279,9 +1543,162 @@ async fn run() -> Result<()> {
                     })
                     .map_err(|e| anyhow::anyhow!(e))?,
                 )?,
-                CalcCommand::Calendar { regime } => {
-                    serde_json::to_value(tax_calendar(regime.as_deref()))?
+                CalcCommand::Calendar {
+                    regime,
+                    format,
+                    year,
+                } => {
+                    let deadlines = tax_calendar(regime.as_deref());
+                    if matches!(format.to_ascii_lowercase().as_str(), "ics") {
+                        let events: Vec<frenchadmin_domain::ics::CalendarEvent> = deadlines
+                            .into_iter()
+                            .enumerate()
+                            .filter_map(|(i, dl)| {
+                                let rule_low = dl.deadline_rule.to_lowercase();
+                                let (m, d) = if rule_low.contains("janvier") {
+                                    (1, 15)
+                                } else if rule_low.contains("mai") {
+                                    (5, 15)
+                                } else if rule_low.contains("juillet") {
+                                    (7, 15)
+                                } else if rule_low.contains("décembre")
+                                    || rule_low.contains("decembre")
+                                {
+                                    (12, 15)
+                                } else {
+                                    ((i as u32 % 12) + 1, 15)
+                                };
+                                chrono::NaiveDate::from_ymd_opt(year, m, d).map(|date| {
+                                    frenchadmin_domain::ics::CalendarEvent {
+                                        summary: format!("{} ({})", dl.obligation, dl.form),
+                                        date,
+                                        description: format!(
+                                            "{} — {} ({})",
+                                            dl.regime, dl.cgi_ref, dl.deadline_rule
+                                        ),
+                                        category: dl.regime.to_owned(),
+                                    }
+                                })
+                            })
+                            .collect();
+                        print!(
+                            "{}",
+                            frenchadmin_domain::ics::render_ics_calendar(
+                                &format!("Échéancier Fiscal {year}"),
+                                &events
+                            )
+                        );
+                        return Ok(());
+                    }
+                    serde_json::to_value(deadlines)?
                 }
+                CalcCommand::IrComplete {
+                    income,
+                    parts,
+                    couple,
+                    rfr,
+                    year,
+                } => serde_json::to_value(
+                    calculate_ir_complete(&IrCompleteRequest {
+                        net_taxable_income_eur: income,
+                        parts,
+                        couple,
+                        rfr_eur: rfr,
+                        tax_year: year,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::TvaAcomptes { tva_n1 } => serde_json::to_value(
+                    calculate_tva_acomptes(&TvaAcomptesRequest {
+                        tva_due_n_minus_1_eur: tva_n1,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Structure {
+                    turnover,
+                    expenses,
+                    activity,
+                    taux_micro_social,
+                    taux_tns,
+                    taux_patronales,
+                    taux_salariales,
+                    remuneration_share,
+                    marginal_ir,
+                } => serde_json::to_value(
+                    compare_structures(&StructureCompareRequest {
+                        turnover_ht_eur: turnover,
+                        deductible_expenses_eur: expenses,
+                        activity: parse_activity(&activity)?,
+                        tax_year: 2026,
+                        taux_micro_social,
+                        taux_cotisations_tns: taux_tns,
+                        taux_charges_patronales_sasu: taux_patronales,
+                        taux_charges_salariales_sasu: taux_salariales,
+                        sasu_remuneration_share: remuneration_share,
+                        marginal_ir_rate: marginal_ir,
+                    })
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Reprise {
+                    tax_type,
+                    tax_year,
+                    occulte,
+                    omission,
+                } => serde_json::to_value(
+                    frenchadmin_domain::procedure::calculate_reprise(
+                        &frenchadmin_domain::procedure::RepriseRequest {
+                            tax_type,
+                            tax_year,
+                            activite_occulte: occulte,
+                            omission_declaration: omission,
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Reclamation {
+                    event_date,
+                    sursis,
+                    local_tax,
+                } => serde_json::to_value(
+                    frenchadmin_domain::procedure::calculate_reclamation_deadline(
+                        &frenchadmin_domain::procedure::ReclamationRequest {
+                            event_date,
+                            request_sursis: sursis,
+                            local_tax,
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Rectification {
+                    received_date,
+                    procedure,
+                    prorogation,
+                } => serde_json::to_value(
+                    frenchadmin_domain::procedure::calculate_rectification_deadline(
+                        &frenchadmin_domain::procedure::RectificationRequest {
+                            received_date,
+                            procedure,
+                            request_prorogation: prorogation,
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
+                CalcCommand::Penalties {
+                    principal,
+                    months,
+                    spontaneous,
+                    majoration,
+                } => serde_json::to_value(
+                    frenchadmin_domain::procedure::calculate_penalties(
+                        &frenchadmin_domain::procedure::PenaltiesRequest {
+                            principal_eur: principal,
+                            months_late: months,
+                            spontaneous_regularization: spontaneous,
+                            majoration_kind: majoration,
+                        },
+                    )
+                    .map_err(|e| anyhow::anyhow!(e))?,
+                )?,
             };
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
@@ -1451,6 +1868,19 @@ async fn run() -> Result<()> {
         Command::Doctor { json } => {
             let store = open_app_store(&config, &db).await?;
             print_doctor_app(&store, &config, config_path.as_deref(), json).await?;
+            if !json && let Ok(health) = store.corpus_health_report().await {
+                println!(
+                    "corpus health: mode={} space={} embedded={}/{} ({:.1}%) crossref_resolved={} ambiguous={} ext={:?}",
+                    health.retrieval_mode,
+                    health.active_embedding_space.as_deref().unwrap_or("none"),
+                    health.embedded_chunks,
+                    health.total_chunks,
+                    health.embedding_coverage_pct,
+                    health.crossref.resolved,
+                    health.crossref.ambiguous,
+                    health.supplementary_counts
+                );
+            }
         }
         Command::Mcp => {
             let store = open_app_store(&config, &db).await?;

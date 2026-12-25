@@ -5,6 +5,7 @@
 //! requires `libsqlite3-sys <0.41.0`. `tokio-postgres` avoids that conflict
 //! completely and keeps the PostgreSQL adapter free of SQLite dependencies.
 
+pub mod dossiers;
 pub mod extensions;
 pub mod practitioner;
 pub mod schema;
@@ -123,6 +124,14 @@ impl PostgresStore {
     }
 
     pub async fn schema_version(&self) -> Result<Option<i64>, PgStoreError> {
+        let exists: bool = self
+            .client
+            .query_one("SELECT to_regclass('schema_meta') IS NOT NULL", &[])
+            .await?
+            .get(0);
+        if !exists {
+            return Ok(None);
+        }
         let row = self
             .client
             .query_opt(

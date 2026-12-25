@@ -895,6 +895,7 @@ dependencies = [
  "frenchadmin-store-sqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "tempfile",
  "thiserror",
@@ -907,6 +908,7 @@ name = "frenchadmin-retrieval"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "frenchadmin-crossref",
  "frenchadmin-decider",
  "frenchadmin-domain",
  "serde",

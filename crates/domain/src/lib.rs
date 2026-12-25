@@ -4,8 +4,10 @@
 pub mod calculators;
 pub mod diff;
 pub mod digest;
+pub mod ics;
 pub mod ids;
 pub mod model;
+pub mod procedure;
 pub mod temporal;
 
 pub use diff::{DiffLine, DiffStats, DiffTag, VersionDiff, diff_text};

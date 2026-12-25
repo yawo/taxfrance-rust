@@ -370,7 +370,7 @@ fn backup_and_restore_preserve_counts_and_fingerprint() {
     let backup_path = dir.path().join("backup.sqlite3");
     let backup = store.backup_to(&backup_path).unwrap();
     assert_eq!(backup.integrity, "ok");
-    assert_eq!(backup.schema_version, 5);
+    assert_eq!(backup.schema_version, 6);
     assert_eq!(backup.sha256.len(), 64);
     assert_eq!(
         backup.byte_length,
@@ -465,10 +465,10 @@ fn migrate_is_atomic_and_rejects_future_schema_versions() {
         fresh.ensure_migrated().unwrap_err(),
         StoreError::NotMigrated
     ));
-    assert_eq!(fresh.migrate().unwrap(), 5);
-    assert_eq!(fresh.migrate().unwrap(), 5);
+    assert_eq!(fresh.migrate().unwrap(), 6);
+    assert_eq!(fresh.migrate().unwrap(), 6);
     fresh.ensure_migrated().unwrap();
-    assert_eq!(fresh.schema_version().unwrap(), Some(5));
+    assert_eq!(fresh.schema_version().unwrap(), Some(6));
     drop(fresh);
 
     let future_path = dir.path().join("future.sqlite3");
@@ -478,7 +478,7 @@ fn migrate_is_atomic_and_rejects_future_schema_versions() {
     {
         let conn = Connection::open(&future_path).unwrap();
         conn.execute(
-            "UPDATE schema_meta SET value = '6' WHERE key = 'schema_version'",
+            "UPDATE schema_meta SET value = '7' WHERE key = 'schema_version'",
             [],
         )
         .unwrap();
@@ -487,15 +487,15 @@ fn migrate_is_atomic_and_rejects_future_schema_versions() {
     assert!(matches!(
         future.migrate(),
         Err(StoreError::SchemaVersionMismatch {
-            found: Some(6),
-            expected: 5
+            found: Some(7),
+            expected: 6
         })
     ));
     assert!(matches!(
         future.ensure_migrated(),
         Err(StoreError::SchemaVersionMismatch {
-            found: Some(6),
-            expected: 5
+            found: Some(7),
+            expected: 6
         })
     ));
     let future_backup = dir.path().join("future-backup.sqlite3");
@@ -1783,7 +1783,7 @@ fn backup_and_restore_reject_aliases_and_verify_restored_data() {
 
     let nested = dir.path().join("nested").join("backup.sqlite3");
     let nested_report = store.backup_to(&nested).unwrap();
-    assert_eq!(nested_report.schema_version, 5);
+    assert_eq!(nested_report.schema_version, 6);
     assert_eq!(
         fs::metadata(&nested).unwrap().len(),
         nested_report.byte_length

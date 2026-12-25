@@ -35,7 +35,12 @@ if [[ $# -ge 3 ]]; then
       || ',chunks=' || (SELECT count(*) FROM chunk)
       || ',vecs=' || (SELECT count(*) FROM chunk_vector_bge_m3)
       || ',edges=' || (SELECT count(*) FROM relation_edge)
-      || ',mentions=' || (SELECT count(*) FROM reference_mention);")"
+      || ',mentions=' || (SELECT count(*) FROM reference_mention)
+      || ',watches=' || (SELECT count(*) FROM watchlist_entry)
+      || ',ext=' || (SELECT count(*) FROM supplementary_document)
+      || ',notes=' || (SELECT count(*) FROM cabinet_note)
+      || ',dossiers=' || (SELECT count(*) FROM dossier)
+      || ',dossier_items=' || (SELECT count(*) FROM dossier_item);")"
   echo "      source:  ${SRC_COUNTS}"
 
   echo "[3/5] Creating clean restore database ${RESTORE_DB}..."
@@ -55,7 +60,12 @@ if [[ $# -ge 3 ]]; then
       || ',chunks=' || (SELECT count(*) FROM chunk)
       || ',vecs=' || (SELECT count(*) FROM chunk_vector_bge_m3)
       || ',edges=' || (SELECT count(*) FROM relation_edge)
-      || ',mentions=' || (SELECT count(*) FROM reference_mention);")"
+      || ',mentions=' || (SELECT count(*) FROM reference_mention)
+      || ',watches=' || (SELECT count(*) FROM watchlist_entry)
+      || ',ext=' || (SELECT count(*) FROM supplementary_document)
+      || ',notes=' || (SELECT count(*) FROM cabinet_note)
+      || ',dossiers=' || (SELECT count(*) FROM dossier)
+      || ',dossier_items=' || (SELECT count(*) FROM dossier_item);")"
   echo "      restore: ${DST_COUNTS}"
   docker exec "$CONTAINER" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
     -c "DROP DATABASE IF EXISTS ${RESTORE_DB};" >/dev/null

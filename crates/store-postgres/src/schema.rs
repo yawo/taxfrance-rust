@@ -2,7 +2,7 @@
 //! French `tsvector` FTS + GIN, `pgvector` HNSW cosine index, recursive CTE
 //! graph tables, and append-only `review_event` triggers.
 
-pub const PG_SCHEMA_VERSION: i64 = 5;
+pub const PG_SCHEMA_VERSION: i64 = 6;
 
 pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
     "CREATE EXTENSION IF NOT EXISTS vector",
@@ -283,4 +283,27 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         updated_at timestamptz NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS cabinet_note_entity ON cabinet_note (entity_id, updated_at)",
+    "CREATE TABLE IF NOT EXISTS dossier (
+        dossier_id text PRIMARY KEY,
+        title text NOT NULL,
+        client_ref text NOT NULL DEFAULT '',
+        facts_date date,
+        summary text NOT NULL DEFAULT '',
+        created_by text NOT NULL DEFAULT 'cabinet',
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS dossier_item (
+        item_id text PRIMARY KEY,
+        dossier_id text NOT NULL REFERENCES dossier(dossier_id) ON DELETE CASCADE,
+        item_kind text NOT NULL CHECK (item_kind IN ('document','ext_document','note','calculation')),
+        corpus text,
+        source_id text,
+        pinned_version_id text,
+        pinned_content_digest text,
+        payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+        created_at timestamptz NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS dossier_item_dossier ON dossier_item (dossier_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS dossier_item_doc ON dossier_item (corpus, source_id)",
 ];

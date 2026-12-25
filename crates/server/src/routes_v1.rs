@@ -48,12 +48,13 @@ pub(crate) async fn search_debug(
         Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
         _ => None,
     };
-    let mut outcome = crate::run_hybrid_search(
+    let mut outcome = crate::run_hybrid_search_ext(
         &state,
         &raw_query,
         limit,
         facts_date,
         request.facets.as_ref(),
+        request.expand_synonyms,
     )
     .await?;
     if let Some(ref facets) = request.facets
@@ -115,6 +116,7 @@ pub(crate) async fn search_debug(
     Ok(Json(json!({
         "query_retained": false,
         "normalized_query": normalized,
+        "expanded_query": outcome.expanded_query,
         "retrieval_mode": outcome.retrieval_mode,
         "embedding_space_id": outcome.embedding_space_id,
         "warnings": outcome.warnings,

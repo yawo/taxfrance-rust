@@ -188,6 +188,53 @@ fn static_mcp_response(method: &str) -> Value {
                         },
                         "required": ["query"]
                     }
+                },
+                {
+                    "name": "audit_citations",
+                    "description": "Extract and audit every legal citation in a draft text against the local corpus at facts_date (never persists draft text).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "text": { "type": "string" },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["text"]
+                    }
+                },
+                {
+                    "name": "check_opposability",
+                    "description": "Check L. 80 A / L. 80 B opposability and temporal applicability for a list of cited (corpus, source_id) references.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "refs": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "corpus": { "type": "string" },
+                                        "source_id": { "type": "string" }
+                                    },
+                                    "required": ["corpus", "source_id"]
+                                }
+                            },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["refs"]
+                    }
+                },
+                {
+                    "name": "get_article_bundle",
+                    "description": "Return a 360-degree hierarchical view of a public legal document (text, opposability, BOFiP/rep_min doctrine, JADE/Judilibre rulings, treaties). Private cabinet notes are never exposed via MCP.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "corpus": { "type": "string" },
+                            "source_id": { "type": "string" },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["corpus", "source_id"]
+                    }
                 }
             ]
         }),
@@ -433,6 +480,135 @@ async fn call_tool_async(
                 hits,
             ))
         }
+        "audit_citations" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "text is required".to_owned()))?;
+            if text.len() > frenchadmin_retrieval::MAX_AUDIT_INPUT_BYTES {
+                return Err((-32602, "text exceeds 256 KiB limit".to_owned()));
+            }
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let report = crate::routes_practitioner::run_citation_audit(store, text, facts_date)
+                .await
+                .map_err(|e| (-32000, e.to_string()))?;
+            Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+        }
+        "check_opposability" => {
+            let refs_val = args
+                .get("refs")
+                .cloned()
+                .ok_or((-32602, "refs is required".to_owned()))?;
+            let refs: Vec<crate::routes_practitioner::OpposabilityRef> =
+                serde_json::from_value(refs_val).map_err(|e| (-32602, e.to_string()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let report =
+                crate::routes_practitioner::run_opposability_audit(store, &refs, facts_date)
+                    .await
+                    .map_err(|e| (-32000, e.to_string()))?;
+            Ok(serde_json::to_value(report).unwrap_or(Value::Null))
+        }
+        "get_article_bundle" => {
+            let corpus_s = args
+                .get("corpus")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "corpus is required".to_owned()))?;
+            let source_id = args
+                .get("source_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "source_id is required".to_owned()))?;
+            let corpus: Corpus = corpus_s
+                .parse()
+                .map_err(|_| (-32602, format!("unknown corpus {corpus_s:?}")))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let view = store
+                .get_document(corpus, source_id.to_owned())
+                .await
+                .map_err(|e| (-32000, e.to_string()))?
+                .ok_or((-32004, "document not found".to_owned()))?;
+            let entity_id = format!("{}:{source_id}", corpus.as_str());
+            let mut bl = store
+                .incoming_citations(entity_id.clone(), facts_date, 100)
+                .await
+                .unwrap_or_default();
+            if bl.is_empty() {
+                bl = store
+                    .incoming_citations(source_id.to_owned(), facts_date, 100)
+                    .await
+                    .unwrap_or_default();
+            }
+            let bofip: Vec<_> = bl
+                .iter()
+                .filter(|b| b.source_corpus.as_deref() == Some("bofip"))
+                .cloned()
+                .collect();
+            let jade: Vec<_> = bl
+                .iter()
+                .filter(|b| b.source_corpus.as_deref() == Some("jade"))
+                .cloned()
+                .collect();
+            let ext_q = view
+                .document
+                .title
+                .clone()
+                .unwrap_or_else(|| source_id.to_owned());
+            let ext = store
+                .search_ext_documents(ext_q, None, 12)
+                .await
+                .unwrap_or_default();
+            let rep_min: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "rep_min")
+                .cloned()
+                .collect();
+            let conventions: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "convention_fiscale")
+                .cloned()
+                .collect();
+            let judilibre: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "judilibre_cass")
+                .cloned()
+                .collect();
+            let opp = crate::routes_practitioner::run_opposability_audit(
+                store,
+                &[crate::routes_practitioner::OpposabilityRef {
+                    corpus: corpus_s.to_owned(),
+                    source_id: source_id.to_owned(),
+                }],
+                facts_date,
+            )
+            .await
+            .map_err(|e| (-32000, e.to_string()))?;
+            Ok(json!({
+                "entity_id": entity_id,
+                "facts_date": facts_date.map(|d| d.to_string()),
+                "texte": { "document": view.document, "version_count": view.versions.len(), "opposability": opp.items.first() },
+                "doctrine_opposable": { "bofip": bofip, "rep_min": rep_min },
+                "jurisprudence": { "jade": jade, "judilibre_cass": judilibre },
+                "conventions_fiscales": conventions,
+                "cabinet_notes_included": false,
+            }))
+        }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
 }
@@ -528,6 +704,53 @@ pub fn handle_method(
                             "limit": { "type": "integer" }
                         },
                         "required": ["query"]
+                    }
+                },
+                {
+                    "name": "audit_citations",
+                    "description": "Extract and audit every legal citation in a draft text against the local corpus at facts_date (never persists draft text).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "text": { "type": "string" },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["text"]
+                    }
+                },
+                {
+                    "name": "check_opposability",
+                    "description": "Check L. 80 A / L. 80 B opposability and temporal applicability for a list of cited (corpus, source_id) references.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "refs": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "corpus": { "type": "string" },
+                                        "source_id": { "type": "string" }
+                                    },
+                                    "required": ["corpus", "source_id"]
+                                }
+                            },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["refs"]
+                    }
+                },
+                {
+                    "name": "get_article_bundle",
+                    "description": "Return a 360-degree hierarchical view of a public legal document (text, opposability, BOFiP/rep_min doctrine, JADE/Judilibre rulings, treaties). Private cabinet notes are never exposed via MCP.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "corpus": { "type": "string" },
+                            "source_id": { "type": "string" },
+                            "facts_date": { "type": "string" }
+                        },
+                        "required": ["corpus", "source_id"]
                     }
                 }
             ]
@@ -770,6 +993,122 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, (i3
                 hits,
             ))
         }
+        "audit_citations" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "text is required".to_owned()))?;
+            if text.len() > frenchadmin_retrieval::MAX_AUDIT_INPUT_BYTES {
+                return Err((-32602, "text exceeds 256 KiB limit".to_owned()));
+            }
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            Ok(audit_citations_sync(store, text, facts_date)?)
+        }
+        "check_opposability" => {
+            let refs_val = args
+                .get("refs")
+                .cloned()
+                .ok_or((-32602, "refs is required".to_owned()))?;
+            let refs: Vec<crate::routes_practitioner::OpposabilityRef> =
+                serde_json::from_value(refs_val).map_err(|e| (-32602, e.to_string()))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            Ok(check_opposability_sync(store, &refs, facts_date)?)
+        }
+        "get_article_bundle" => {
+            let corpus_s = args
+                .get("corpus")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "corpus is required".to_owned()))?;
+            let source_id = args
+                .get("source_id")
+                .and_then(Value::as_str)
+                .ok_or((-32602, "source_id is required".to_owned()))?;
+            let corpus: Corpus = corpus_s
+                .parse()
+                .map_err(|_| (-32602, format!("unknown corpus {corpus_s:?}")))?;
+            let facts_date = match args.get("facts_date").and_then(Value::as_str) {
+                Some(s) if !s.trim().is_empty() => Some(
+                    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                        .map_err(|_| (-32602, format!("invalid facts_date {s:?}")))?,
+                ),
+                _ => None,
+            };
+            let view = store
+                .get_document(corpus, source_id)
+                .map_err(|e| (-32000, e.to_string()))?
+                .ok_or((-32004, "document not found".to_owned()))?;
+            let entity_id = format!("{}:{source_id}", corpus.as_str());
+            let mut bl = store
+                .incoming_citations(&entity_id, facts_date, 100)
+                .unwrap_or_default();
+            if bl.is_empty() {
+                bl = store
+                    .incoming_citations(source_id, facts_date, 100)
+                    .unwrap_or_default();
+            }
+            let bofip: Vec<_> = bl
+                .iter()
+                .filter(|b| b.source_corpus.as_deref() == Some("bofip"))
+                .cloned()
+                .collect();
+            let jade: Vec<_> = bl
+                .iter()
+                .filter(|b| b.source_corpus.as_deref() == Some("jade"))
+                .cloned()
+                .collect();
+            let ext_q = view
+                .document
+                .title
+                .clone()
+                .unwrap_or_else(|| source_id.to_owned());
+            let ext = store
+                .search_ext_documents(&ext_q, None, 12)
+                .unwrap_or_default();
+            let rep_min: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "rep_min")
+                .cloned()
+                .collect();
+            let conventions: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "convention_fiscale")
+                .cloned()
+                .collect();
+            let judilibre: Vec<_> = ext
+                .iter()
+                .filter(|e| e.corpus == "judilibre_cass")
+                .cloned()
+                .collect();
+            let opp = check_opposability_sync(
+                store,
+                &[crate::routes_practitioner::OpposabilityRef {
+                    corpus: corpus_s.to_owned(),
+                    source_id: source_id.to_owned(),
+                }],
+                facts_date,
+            )?;
+            Ok(json!({
+                "entity_id": entity_id,
+                "facts_date": facts_date.map(|d| d.to_string()),
+                "texte": { "document": view.document, "version_count": view.versions.len(), "opposability": opp.get("items").and_then(|v| v.get(0)) },
+                "doctrine_opposable": { "bofip": bofip, "rep_min": rep_min },
+                "jurisprudence": { "jade": jade, "judilibre_cass": judilibre },
+                "conventions_fiscales": conventions,
+                "cabinet_notes_included": false,
+            }))
+        }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
 }
@@ -841,6 +1180,7 @@ fn build_mcp_evidence_pack(
         sufficient: facts_date.is_some() && !items.is_empty(),
         warnings,
         items,
+        opposability: None,
     };
     json!({
         "mode": "evidence_pack_only",
@@ -890,4 +1230,222 @@ fn build_version_diff_json(
         "to_version": to_v.version_key,
         "diff": diff,
     }))
+}
+
+fn audit_citations_sync(
+    store: &SqliteStore,
+    text: &str,
+    facts_date: Option<NaiveDate>,
+) -> Result<Value, (i32, String)> {
+    use frenchadmin_retrieval::{
+        AuditCandidate, CitationAuditItem, CitationAuditStatus, build_audit_report,
+        classify_core_version_for_audit, external_audit_item, lookup_key_for_mention,
+    };
+    let mentions = frenchadmin_crossref::extract_mentions(text, None, facts_date, &[], false);
+    let mut items = Vec::with_capacity(mentions.len());
+    for m in &mentions {
+        if let Some(ext) = external_audit_item(m) {
+            items.push(ext);
+            continue;
+        }
+        let Some(lookup_key) = lookup_key_for_mention(m) else {
+            continue;
+        };
+        let mut matches = store
+            .lookup_documents(&lookup_key, 5)
+            .map_err(|e| (-32000, e.to_string()))?;
+        if matches.is_empty() && m.normalized_surface != lookup_key {
+            matches = store
+                .lookup_documents(&m.normalized_surface, 5)
+                .map_err(|e| (-32000, e.to_string()))?;
+        }
+        if matches.is_empty() {
+            items.push(CitationAuditItem {
+                start: m.span.start,
+                end: m.span.end,
+                raw_surface: m.raw_surface.clone(),
+                normalized_surface: m.normalized_surface.clone(),
+                status: CitationAuditStatus::Unresolved,
+                corpus: None,
+                source_id: None,
+                title: None,
+                version_status: None,
+                valid_from: None,
+                valid_to: None,
+                publication_date: None,
+                official_url: None,
+                warnings: vec!["Référence introuvable dans le corpus local.".to_owned()],
+                candidates: Vec::new(),
+            });
+            continue;
+        }
+        if matches.len() > 1
+            && matches[0].corpus == matches[1].corpus
+            && !m
+                .raw_surface
+                .to_ascii_uppercase()
+                .contains(&matches[0].source_id.to_ascii_uppercase())
+        {
+            let candidates: Vec<AuditCandidate> = matches
+                .iter()
+                .map(|c| AuditCandidate {
+                    corpus: c.corpus.clone(),
+                    source_id: c.source_id.clone(),
+                    title: c.title.clone(),
+                })
+                .collect();
+            items.push(CitationAuditItem {
+                start: m.span.start,
+                end: m.span.end,
+                raw_surface: m.raw_surface.clone(),
+                normalized_surface: m.normalized_surface.clone(),
+                status: CitationAuditStatus::Ambiguous,
+                corpus: None,
+                source_id: None,
+                title: None,
+                version_status: None,
+                valid_from: None,
+                valid_to: None,
+                publication_date: None,
+                official_url: None,
+                warnings: vec![format!("{} candidats correspondent.", candidates.len())],
+                candidates,
+            });
+            continue;
+        }
+        let top = &matches[0];
+        if let Ok(corpus) = top.corpus.parse::<Corpus>()
+            && let Some(view) = store
+                .get_document(corpus, &top.source_id)
+                .map_err(|e| (-32000, e.to_string()))?
+        {
+            let snaps = crate::routes_practitioner::to_version_snapshots(&view.versions);
+            items.push(classify_core_version_for_audit(
+                m,
+                &top.corpus,
+                &top.source_id,
+                view.document.title.clone(),
+                &snaps,
+                facts_date,
+                view.document.canonical_uri.clone(),
+            ));
+            continue;
+        }
+        items.push(CitationAuditItem {
+            start: m.span.start,
+            end: m.span.end,
+            raw_surface: m.raw_surface.clone(),
+            normalized_surface: m.normalized_surface.clone(),
+            status: CitationAuditStatus::Active,
+            corpus: Some(top.corpus.clone()),
+            source_id: Some(top.source_id.clone()),
+            title: top.title.clone(),
+            version_status: None,
+            valid_from: None,
+            valid_to: None,
+            publication_date: None,
+            official_url: top.canonical_uri.clone(),
+            warnings: Vec::new(),
+            candidates: Vec::new(),
+        });
+    }
+    Ok(serde_json::to_value(build_audit_report(facts_date, items)).unwrap_or(Value::Null))
+}
+
+fn check_opposability_sync(
+    store: &SqliteStore,
+    refs: &[crate::routes_practitioner::OpposabilityRef],
+    facts_date: Option<NaiveDate>,
+) -> Result<Value, (i32, String)> {
+    use frenchadmin_retrieval::{
+        OpposabilityEntry, OpposabilityStatus, build_opposability_report,
+        evaluate_core_opposability, evaluate_ext_opposability,
+    };
+    let mut entries = Vec::with_capacity(refs.len());
+    for r in refs.iter().take(100) {
+        let corpus_s = r.corpus.trim().to_ascii_lowercase();
+        let source_id = r.source_id.trim();
+        if source_id.is_empty() {
+            continue;
+        }
+        if let Ok(corpus) = corpus_s.parse::<Corpus>() {
+            if let Some(view) = store
+                .get_document(corpus, source_id)
+                .map_err(|e| (-32000, e.to_string()))?
+            {
+                let snaps = crate::routes_practitioner::to_version_snapshots(&view.versions);
+                let tier = if corpus_s == "jade" {
+                    view.versions.last().and_then(|v| {
+                        crate::routes_practitioner::jade_publication_tier(&v.raw_metadata)
+                    })
+                } else {
+                    None
+                };
+                let bl = if corpus_s == "jade" {
+                    store
+                        .incoming_citations(&format!("{corpus_s}:{source_id}"), facts_date, 50)
+                        .ok()
+                        .map(|b| b.len())
+                } else {
+                    None
+                };
+                entries.push(evaluate_core_opposability(
+                    &corpus_s,
+                    source_id,
+                    view.document.title.clone(),
+                    &snaps,
+                    facts_date,
+                    tier,
+                    bl,
+                    view.document.canonical_uri.clone(),
+                ));
+                continue;
+            }
+        } else if let Ok(ext_corpus) = corpus_s.parse::<frenchadmin_parser::ExtCorpus>()
+            && let Some(ext) = store
+                .get_ext_document(ext_corpus, source_id)
+                .map_err(|e| (-32000, e.to_string()))?
+        {
+            let pd = ext
+                .publication_date
+                .as_deref()
+                .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            let vf = ext
+                .valid_from
+                .as_deref()
+                .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            let vt = ext
+                .valid_to
+                .as_deref()
+                .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            entries.push(evaluate_ext_opposability(
+                &ext.corpus,
+                &ext.source_id,
+                Some(ext.title),
+                pd,
+                vf,
+                vt,
+                ext.opposable_l80a,
+                facts_date,
+                ext.canonical_uri,
+            ));
+            continue;
+        }
+        entries.push(OpposabilityEntry {
+            corpus: corpus_s,
+            source_id: source_id.to_owned(),
+            title: None,
+            facts_date: facts_date.map(|d| d.to_string()),
+            status: OpposabilityStatus::UnknownDates,
+            opposable_l80a: false,
+            retroactive_publication: false,
+            applicable_version: None,
+            publication_tier: None,
+            later_backlinks_count: None,
+            warnings: vec!["Document introuvable dans le corpus local.".to_owned()],
+            notes: Vec::new(),
+            official_url: None,
+        });
+    }
+    Ok(serde_json::to_value(build_opposability_report(facts_date, entries)).unwrap_or(Value::Null))
 }

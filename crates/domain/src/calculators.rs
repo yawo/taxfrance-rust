@@ -672,4 +672,470 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn computes_ir_complete_tva_acomptes_and_structure_comparison() {
+        let ir = calculate_ir_complete(&IrCompleteRequest {
+            net_taxable_income_eur: 25_000.0,
+            parts: 1.0,
+            couple: false,
+            rfr_eur: None,
+            tax_year: 2026,
+        })
+        .unwrap();
+        // Gross = (25000 - 11600) * 0.11 = 1474.0; décote = 897 - 0.4525 * 1474 = 230.015
+        assert!(ir.decote_eur > 229.0 && ir.decote_eur < 231.0);
+        assert!(ir.net_ir_eur < ir.gross_tax_eur);
+
+        let cehr = calculate_ir_complete(&IrCompleteRequest {
+            net_taxable_income_eur: 600_000.0,
+            parts: 1.0,
+            couple: false,
+            rfr_eur: Some(600_000.0),
+            tax_year: 2026,
+        })
+        .unwrap();
+        // 3% on [250k,500k] = 7500 + 4% on [500k,600k] = 4000 => 11500
+        assert_eq!(cehr.cehr_eur, 11_500.0);
+
+        let qf = calculate_ir_complete(&IrCompleteRequest {
+            net_taxable_income_eur: 150_000.0,
+            parts: 3.0,
+            couple: true,
+            rfr_eur: None,
+            tax_year: 2026,
+        })
+        .unwrap();
+        assert!(qf.qf_cap_adjustment_eur > 0.0);
+
+        let tva_ac = calculate_tva_acomptes(&TvaAcomptesRequest {
+            tva_due_n_minus_1_eur: 10_000.0,
+        })
+        .unwrap();
+        assert_eq!(tva_ac.july_acompte_eur, 5_500.0);
+        assert_eq!(tva_ac.december_acompte_eur, 4_000.0);
+        assert_eq!(tva_ac.remaining_balance_est_eur, 500.0);
+
+        let cmp = compare_structures(&StructureCompareRequest {
+            turnover_ht_eur: 100_000.0,
+            deductible_expenses_eur: 10_000.0,
+            activity: ActivityKind::LiberaleBnc,
+            tax_year: 2026,
+            taux_micro_social: 0.246,
+            taux_cotisations_tns: 0.45,
+            taux_charges_patronales_sasu: 0.42,
+            taux_charges_salariales_sasu: 0.22,
+            sasu_remuneration_share: 0.5,
+            marginal_ir_rate: 0.30,
+        })
+        .unwrap();
+        assert!(cmp.eurl_is.net_after_tax_eur > 0.0);
+        assert!(cmp.sasu_is.net_after_tax_eur > 0.0);
+        // 100 000 € exceeds 2026 Micro-BNC ceiling (83 600 €), so micro is ineligible.
+        assert!(cmp.micro.is_none());
+
+        let cmp_ok = compare_structures(&StructureCompareRequest {
+            turnover_ht_eur: 60_000.0,
+            deductible_expenses_eur: 5_000.0,
+            activity: ActivityKind::LiberaleBnc,
+            tax_year: 2026,
+            taux_micro_social: 0.246,
+            taux_cotisations_tns: 0.45,
+            taux_charges_patronales_sasu: 0.42,
+            taux_charges_salariales_sasu: 0.22,
+            sasu_remuneration_share: 0.5,
+            marginal_ir_rate: 0.30,
+        })
+        .unwrap();
+        assert!(cmp_ok.micro.is_some());
+    }
+}
+
+// ---- Step 7: Complete IR (décote, QF cap, CEHR), TVA acomptes & Structure Comparison ----
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct IrCompleteRequest {
+    pub net_taxable_income_eur: f64,
+    #[serde(default = "default_one_part")]
+    pub parts: f64,
+    /// True for married/PACS joint filing (base 2 parts, couple décote & CEHR thresholds).
+    #[serde(default)]
+    pub couple: bool,
+    /// Optional *Revenu Fiscal de Référence* for CEHR (defaults to `net_taxable_income_eur`).
+    #[serde(default)]
+    pub rfr_eur: Option<f64>,
+    #[serde(default = "default_2026")]
+    pub tax_year: u32,
+}
+
+fn default_one_part() -> f64 {
+    1.0
+}
+
+fn default_2026() -> u32 {
+    2026
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct IrCompleteResult {
+    pub tax_year: u32,
+    pub parts: f64,
+    pub couple: bool,
+    pub gross_tax_eur: f64,
+    pub qf_cap_adjustment_eur: f64,
+    pub capped_tax_eur: f64,
+    pub decote_eur: f64,
+    pub net_ir_eur: f64,
+    pub cehr_eur: f64,
+    pub total_due_eur: f64,
+    pub effective_rate: f64,
+    pub marginal_rate: f64,
+    pub citations: Vec<StatutoryCitation>,
+    pub warning: &'static str,
+}
+
+/// Complete IR calculation for 2026 (revenus 2025) including:
+/// - Progressive scale (CGI art. 197 I-1)
+/// - Plafonnement du quotient familial: 1 807 € per extra half-share (CGI art. 197 I-2)
+/// - Décote: single `< 1 982 €` (`897 - 45.25% × impôt`), couple `< 3 277 €` (`1 483 - 45.25% × impôt`) (CGI art. 197 I-4)
+/// - CEHR: single `3% [250k..500k] / 4% >500k`, couple `3% [500k..1M] / 4% >1M` (CGI art. 223 sexies)
+pub fn calculate_ir_complete(req: &IrCompleteRequest) -> Result<IrCompleteResult, String> {
+    if req.tax_year != 2026 {
+        return Err(format!(
+            "unsupported IR complete tax_year {}; verified: [2026 (revenus 2025)]",
+            req.tax_year
+        ));
+    }
+    let income = require_non_negative("net_taxable_income_eur", req.net_taxable_income_eur)?;
+    let rfr = match req.rfr_eur {
+        Some(v) => require_non_negative("rfr_eur", v)?,
+        None => income,
+    };
+    let base_parts = if req.couple { 2.0 } else { 1.0 };
+    if !req.parts.is_finite() || req.parts < base_parts {
+        return Err(format!(
+            "parts ({}) must be finite and >= base parts ({base_parts})",
+            req.parts
+        ));
+    }
+
+    let full = calculate_ir(&IrRequest {
+        net_taxable_income_eur: income,
+        parts: req.parts,
+        tax_year: req.tax_year,
+    })?;
+    let base = calculate_ir(&IrRequest {
+        net_taxable_income_eur: income,
+        parts: base_parts,
+        tax_year: req.tax_year,
+    })?;
+    let extra_half_shares = ((req.parts - base_parts) * 2.0).max(0.0);
+    let max_advantage = extra_half_shares * 1_807.0;
+    let actual_advantage = (base.total_tax_eur - full.total_tax_eur).max(0.0);
+    let qf_cap_adjustment = round2((actual_advantage - max_advantage).max(0.0));
+    let capped_tax = round2(full.total_tax_eur + qf_cap_adjustment);
+
+    let (decote_threshold, decote_base) = if req.couple {
+        (3_277.0, 1_483.0)
+    } else {
+        (1_982.0, 897.0)
+    };
+    let decote = if capped_tax > 0.0 && capped_tax < decote_threshold {
+        round2((decote_base - 0.4525 * capped_tax).max(0.0).min(capped_tax))
+    } else {
+        0.0
+    };
+    let net_ir = round2((capped_tax - decote).max(0.0));
+
+    let (c1, c2) = if req.couple {
+        (500_000.0, 1_000_000.0)
+    } else {
+        (250_000.0, 500_000.0)
+    };
+    let cehr_3 = ((rfr.min(c2) - c1).max(0.0)) * 0.03;
+    let cehr_4 = (rfr - c2).max(0.0) * 0.04;
+    let cehr = round2(cehr_3 + cehr_4);
+    let total_due = round2(net_ir + cehr);
+    let effective_rate = if income > 0.0 {
+        round4(total_due / income)
+    } else {
+        0.0
+    };
+
+    Ok(IrCompleteResult {
+        tax_year: req.tax_year,
+        parts: req.parts,
+        couple: req.couple,
+        gross_tax_eur: full.total_tax_eur,
+        qf_cap_adjustment_eur: qf_cap_adjustment,
+        capped_tax_eur: capped_tax,
+        decote_eur: decote,
+        net_ir_eur: net_ir,
+        cehr_eur: cehr,
+        total_due_eur: total_due,
+        effective_rate,
+        marginal_rate: full.marginal_rate,
+        citations: vec![
+            StatutoryCitation {
+                code: "CGI",
+                article: "197",
+                valid_from: "2026-01-01",
+                valid_to: None,
+                source_note: "service-public.gouv.fr (barème, décote 45,25 %, plafond QF 1 807 €)",
+            },
+            StatutoryCitation {
+                code: "CGI",
+                article: "223 sexies",
+                valid_from: "2020-01-01",
+                valid_to: None,
+                source_note: "legifrance.gouv.fr (CEHR 3 % / 4 % sur RFR)",
+            },
+        ],
+        warning: "Hors cas particuliers de demi-part parent isolé / invalidité et hors mécanisme de lissage CEHR.",
+    })
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TvaAcomptesRequest {
+    pub tva_due_n_minus_1_eur: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TvaAcomptesResult {
+    pub tva_due_n_minus_1_eur: f64,
+    pub exempt_from_acomptes: bool,
+    pub july_acompte_eur: f64,
+    pub december_acompte_eur: f64,
+    pub remaining_balance_est_eur: f64,
+    pub citation: StatutoryCitation,
+    pub note: &'static str,
+}
+
+/// TVA *régime réel simplifié* (CA12) installments: 55 % July, 40 % December (CGI art. 287).
+pub fn calculate_tva_acomptes(req: &TvaAcomptesRequest) -> Result<TvaAcomptesResult, String> {
+    let base = require_non_negative("tva_due_n_minus_1_eur", req.tva_due_n_minus_1_eur)?;
+    let exempt = base < 1_000.0;
+    let july = if exempt { 0.0 } else { round2(base * 0.55) };
+    let dec = if exempt { 0.0 } else { round2(base * 0.40) };
+    let rem = round2((base - july - dec).max(0.0));
+    Ok(TvaAcomptesResult {
+        tva_due_n_minus_1_eur: round2(base),
+        exempt_from_acomptes: exempt,
+        july_acompte_eur: july,
+        december_acompte_eur: dec,
+        remaining_balance_est_eur: rem,
+        citation: StatutoryCitation {
+            code: "CGI",
+            article: "287",
+            valid_from: "2020-01-01",
+            valid_to: None,
+            source_note: "impots.gouv.fr (acomptes TVA 55 % juillet / 40 % décembre, dispense < 1 000 €)",
+        },
+        note: "Dispense d'acomptes lorsque la TVA due l'année précédente (hors immobilisations) est inférieure à 1 000 €.",
+    })
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StructureCompareRequest {
+    pub turnover_ht_eur: f64,
+    #[serde(default)]
+    pub deductible_expenses_eur: f64,
+    pub activity: ActivityKind,
+    #[serde(default = "default_2026")]
+    pub tax_year: u32,
+    /// Editable social contribution rates (explicit inputs — no unverified URSSAF ceilings hardcoded).
+    pub taux_micro_social: f64,
+    pub taux_cotisations_tns: f64,
+    pub taux_charges_patronales_sasu: f64,
+    pub taux_charges_salariales_sasu: f64,
+    /// Fraction of available profit paid as SASU salary (0.0..=1.0); remainder paid as dividends.
+    #[serde(default = "default_half")]
+    pub sasu_remuneration_share: f64,
+    /// Taxpayer marginal IR rate applied to salary / micro taxable profit / dividend barème comparison.
+    #[serde(default = "default_marginal_30")]
+    pub marginal_ir_rate: f64,
+}
+
+fn default_half() -> f64 {
+    0.5
+}
+
+fn default_marginal_30() -> f64 {
+    0.30
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StructureScenario {
+    pub label: &'static str,
+    pub gross_available_eur: f64,
+    pub social_contributions_eur: f64,
+    pub corporate_tax_is_eur: f64,
+    pub personal_tax_and_pfu_eur: f64,
+    pub net_after_tax_eur: f64,
+    pub assumptions_note: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StructureCompareResult {
+    pub tax_year: u32,
+    pub micro: Option<StructureScenario>,
+    pub eurl_is: StructureScenario,
+    pub sasu_is: StructureScenario,
+    pub citations: Vec<StatutoryCitation>,
+    pub disclaimer: &'static str,
+}
+
+fn require_rate(name: &str, v: f64) -> Result<f64, String> {
+    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        return Err(format!("{name} must be a finite rate between 0.0 and 1.0"));
+    }
+    Ok(v)
+}
+
+/// Transparent side-by-side comparison of Micro-entreprise vs EURL (IS) vs SASU (IS).
+/// Social contribution rates are explicit user-supplied parameters so no unverified
+/// URSSAF ceilings/exemptions are silently assumed.
+pub fn compare_structures(req: &StructureCompareRequest) -> Result<StructureCompareResult, String> {
+    let ca = require_non_negative("turnover_ht_eur", req.turnover_ht_eur)?;
+    let frais = require_non_negative("deductible_expenses_eur", req.deductible_expenses_eur)?;
+    let t_micro = require_rate("taux_micro_social", req.taux_micro_social)?;
+    let t_tns = require_rate("taux_cotisations_tns", req.taux_cotisations_tns)?;
+    let t_pat = require_rate(
+        "taux_charges_patronales_sasu",
+        req.taux_charges_patronales_sasu,
+    )?;
+    let t_sal = require_rate(
+        "taux_charges_salariales_sasu",
+        req.taux_charges_salariales_sasu,
+    )?;
+    let share = require_rate("sasu_remuneration_share", req.sasu_remuneration_share)?;
+    let tmi = require_rate("marginal_ir_rate", req.marginal_ir_rate)?;
+    if tmi > 0.45 {
+        return Err("marginal_ir_rate must be <= 0.45".to_owned());
+    }
+
+    let available = (ca - frais).max(0.0);
+
+    // 1. Micro (only if eligible under 2026 ceilings)
+    let micro_res = calculate_micro(&MicroRequest {
+        activity: req.activity,
+        annual_turnover_eur: ca,
+        tax_year: req.tax_year,
+    })?;
+    let micro = if micro_res.eligible_micro {
+        let cotis = round2(ca * t_micro);
+        let ir = round2(micro_res.taxable_profit_eur * tmi);
+        let net = round2((available - cotis - ir).max(0.0));
+        Some(StructureScenario {
+            label: "Micro-entreprise",
+            gross_available_eur: round2(available),
+            social_contributions_eur: cotis,
+            corporate_tax_is_eur: 0.0,
+            personal_tax_and_pfu_eur: ir,
+            net_after_tax_eur: net,
+            assumptions_note: format!(
+                "Cotisations sociales {:.1} % sur CA, IR estimé au TMI {:.1} % sur bénéfice après abattement.",
+                t_micro * 100.0,
+                tmi * 100.0
+            ),
+        })
+    } else {
+        None
+    };
+
+    // 2. EURL à l'IS (100% rémunération TNS simplifiée pour comparaison directe)
+    let eurl_rem_net = available / (1.0 + t_tns);
+    let eurl_cotis = round2(available - eurl_rem_net);
+    let eurl_ir = round2(eurl_rem_net * tmi);
+    let eurl_is = StructureScenario {
+        label: "EURL à l'IS (rémunération TNS)",
+        gross_available_eur: round2(available),
+        social_contributions_eur: eurl_cotis,
+        corporate_tax_is_eur: 0.0,
+        personal_tax_and_pfu_eur: eurl_ir,
+        net_after_tax_eur: round2((eurl_rem_net - eurl_ir).max(0.0)),
+        assumptions_note: format!(
+            "100 % du disponible versé en rémunération TNS (taux saisi {:.1} %, sans cotisations minimales PASS), TMI {:.1} %.",
+            t_tns * 100.0,
+            tmi * 100.0
+        ),
+    };
+
+    // 3. SASU à l'IS (mix salaire + dividendes PFU)
+    let salary_budget = available * share;
+    let gross_salary = salary_budget / (1.0 + t_pat);
+    let pat_charges = salary_budget - gross_salary;
+    let sal_charges = gross_salary * t_sal;
+    let net_salary_before_ir = gross_salary - sal_charges;
+    let salary_ir = net_salary_before_ir * tmi;
+    let corp_profit = (available - salary_budget).max(0.0);
+    let is_res = calculate_is(&IsRequest {
+        fiscal_profit_eur: corp_profit,
+        turnover_ht_eur: ca,
+        owned_75pct_by_individuals: true,
+        capital_fully_paid: true,
+        tax_year: req.tax_year,
+    })?;
+    let gross_div = (corp_profit - is_res.total_is_eur).max(0.0);
+    let div_res = compare_pfu_vs_bareme(&PfuVsBaremeRequest {
+        gross_dividend_eur: gross_div,
+        marginal_ir_rate: tmi,
+        tax_year: req.tax_year,
+    })?;
+    let best_div_tax = div_res.pfu_tax_eur.min(div_res.bareme_total_eur);
+    let sasu_social = round2(pat_charges + sal_charges);
+    let sasu_personal_tax = round2(salary_ir + best_div_tax);
+    let sasu_net =
+        round2((available - sasu_social - is_res.total_is_eur - sasu_personal_tax).max(0.0));
+    let sasu_is = StructureScenario {
+        label: "SASU à l'IS (salaire + dividendes)",
+        gross_available_eur: round2(available),
+        social_contributions_eur: sasu_social,
+        corporate_tax_is_eur: is_res.total_is_eur,
+        personal_tax_and_pfu_eur: sasu_personal_tax,
+        net_after_tax_eur: sasu_net,
+        assumptions_note: format!(
+            "Part salaire {:.0} % (patronales {:.1} %, salariales {:.1} %), dividendes au régime optimal ({}) au TMI {:.1} %.",
+            share * 100.0,
+            t_pat * 100.0,
+            t_sal * 100.0,
+            if div_res.pfu_tax_eur <= div_res.bareme_total_eur {
+                "PFU"
+            } else {
+                "barème 40 %"
+            },
+            tmi * 100.0
+        ),
+    };
+
+    Ok(StructureCompareResult {
+        tax_year: req.tax_year,
+        micro,
+        eurl_is,
+        sasu_is,
+        citations: vec![
+            StatutoryCitation {
+                code: "CGI",
+                article: "219 I-b",
+                valid_from: "2023-01-01",
+                valid_to: None,
+                source_note: "IS PME 15 % jusqu'à 42 500 € / 25 % au-delà",
+            },
+            StatutoryCitation {
+                code: "CGI",
+                article: "200 A",
+                valid_from: "2026-01-01",
+                valid_to: None,
+                source_note: "PFU 31,4 % en 2026 / 30 % en 2025",
+            },
+            StatutoryCitation {
+                code: "CGI",
+                article: "50-0 / 102 ter",
+                valid_from: "2026-01-01",
+                valid_to: None,
+                source_note: "Plafonds et abattements micro-BIC / micro-BNC 2026",
+            },
+        ],
+        disclaimer: "Simulation paramétrique indicative : les taux de cotisations sociales sont saisis explicitement (hors plafonds PASS, ACRE et cotisations minimales). Valider auprès d'un expert-comptable.",
+    })
 }

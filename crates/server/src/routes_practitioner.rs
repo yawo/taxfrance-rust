@@ -15,14 +15,27 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use frenchadmin_domain::calculators::{
-    IrRequest, IsRequest, MicroRequest, PfuVsBaremeRequest, TvaFranchiseRequest, calculate_ir,
-    calculate_is, calculate_micro, check_tva_franchise, compare_pfu_vs_bareme, tax_calendar,
+    IrCompleteRequest, IrRequest, IsRequest, MicroRequest, PfuVsBaremeRequest,
+    StructureCompareRequest, TvaAcomptesRequest, TvaFranchiseRequest, calculate_ir,
+    calculate_ir_complete, calculate_is, calculate_micro, calculate_tva_acomptes,
+    check_tva_franchise, compare_pfu_vs_bareme, compare_structures, tax_calendar,
+};
+use frenchadmin_domain::ics::{CalendarEvent, render_ics_calendar};
+use frenchadmin_domain::procedure::{
+    PenaltiesRequest, ReclamationRequest, RectificationRequest, RepriseRequest,
+    calculate_penalties, calculate_reclamation_deadline, calculate_rectification_deadline,
+    calculate_reprise,
 };
 use frenchadmin_domain::{Corpus, diff_text};
 use frenchadmin_parser::ExtCorpus;
 use frenchadmin_retrieval::{
-    ExportEvidenceItem, ExportPackInput, bofip_authority_profile, jade_authority_profile,
-    legi_authority_profile, parse_lookup_query, render_evidence_html, render_evidence_markdown,
+    AuditCandidate, CitationAuditStatus, ExportEvidenceItem, ExportPackInput,
+    MAX_AUDIT_INPUT_BYTES, OpposabilityEntry, OpposabilityReport, VersionSnapshot,
+    bofip_authority_profile, build_audit_report, build_opposability_report,
+    classify_core_version_for_audit, evaluate_core_opposability, evaluate_ext_opposability,
+    external_audit_item, jade_authority_profile, legi_authority_profile, lookup_key_for_mention,
+    parse_lookup_query, render_audit_markdown, render_evidence_html, render_evidence_markdown,
+    render_opposability_markdown,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -161,9 +174,18 @@ pub async fn document_backlinks(
 
 /// Extract external citations (BOFiP, CE/CAA/TA, Rescrits, Lois/Décrets, EU directives)
 /// from a document's text units and attach official clickable reference URLs.
+/// When `?spans=true`, also returns non-overlapping inline citation spans (`unit_id`, `start`,
+/// `end`, `raw`, `resolved_target`, `status`, `valid_from`, `official_url`) for safe DOM linking.
+#[derive(Debug, Default, Deserialize)]
+pub struct CitationsQuery {
+    #[serde(default)]
+    pub spans: bool,
+}
+
 pub async fn document_citations(
     State(state): State<AppState>,
     Path((corpus_s, source_id)): Path<(String, String)>,
+    Query(query): Query<CitationsQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let corpus: Corpus = corpus_s.parse().map_err(|_| {
         ApiError::bad_request("INVALID_CORPUS", format!("unknown corpus {corpus_s:?}"))
@@ -175,34 +197,112 @@ pub async fn document_citations(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "NOT_FOUND", "document not found"))?;
     let mut seen = std::collections::BTreeSet::new();
     let mut citations = Vec::new();
+    let mut spans = Vec::new();
     for u in &view.units {
         let mentions =
             frenchadmin_crossref::extract_mentions(&u.unit.display_text, None, None, &[], false);
+        let mut last_end = 0usize;
         for m in mentions {
             if let frenchadmin_crossref::ParsedExpression::External {
                 external_kind,
                 identifier,
-            } = m.expression
+            } = &m.expression
             {
+                let url = frenchadmin_crossref::external_official_url(*external_kind, identifier);
                 let key = format!("{external_kind:?}:{identifier}");
-                if !seen.insert(key) {
-                    continue;
+                if seen.insert(key) {
+                    citations.push(json!({
+                        "kind": external_kind,
+                        "identifier": identifier,
+                        "official_url": url,
+                    }));
                 }
-                let url = frenchadmin_crossref::external_official_url(external_kind, &identifier);
-                citations.push(json!({
-                    "kind": external_kind,
-                    "identifier": identifier,
-                    "official_url": url,
+                if query.spans
+                    && m.span.start >= last_end
+                    && m.span.end <= u.unit.display_text.len()
+                {
+                    last_end = m.span.end;
+                    spans.push(json!({
+                        "unit_id": u.unit.unit_id.to_string(),
+                        "start": m.span.start,
+                        "end": m.span.end,
+                        "raw": m.raw_surface,
+                        "resolved_target": Value::Null,
+                        "status": "external_only",
+                        "valid_from": Value::Null,
+                        "official_url": url,
+                    }));
+                }
+            } else if query.spans
+                && m.span.start >= last_end
+                && m.span.end <= u.unit.display_text.len()
+                && let Some(key) = lookup_key_for_mention(&m)
+            {
+                last_end = m.span.end;
+                let top = state
+                    .store
+                    .lookup_documents(key, 1)
+                    .await
+                    .ok()
+                    .and_then(|v| v.into_iter().next());
+                let (resolved_target, status, valid_from, official_url) = match top {
+                    Some(t) => {
+                        let vf = if let Ok(tc) = t.corpus.parse::<Corpus>() {
+                            state
+                                .store
+                                .get_document(tc, t.source_id.clone())
+                                .await
+                                .ok()
+                                .flatten()
+                                .and_then(|dv| {
+                                    dv.versions
+                                        .last()
+                                        .and_then(|v| v.valid_from.map(|d| d.to_string()))
+                                })
+                        } else {
+                            None
+                        };
+                        (
+                            Some(
+                                json!({ "corpus": t.corpus, "source_id": t.source_id, "title": t.title }),
+                            ),
+                            "resolved",
+                            vf,
+                            t.canonical_uri,
+                        )
+                    }
+                    None => (None, "unresolved", None, None),
+                };
+                spans.push(json!({
+                    "unit_id": u.unit.unit_id.to_string(),
+                    "start": m.span.start,
+                    "end": m.span.end,
+                    "raw": m.raw_surface,
+                    "resolved_target": resolved_target,
+                    "status": status,
+                    "valid_from": valid_from,
+                    "official_url": official_url,
                 }));
             }
         }
     }
-    Ok(Json(json!({
-        "corpus": corpus_s,
-        "source_id": source_id,
-        "count": citations.len(),
-        "citations": citations,
-    })))
+    if query.spans {
+        Ok(Json(json!({
+            "corpus": corpus_s,
+            "source_id": source_id,
+            "count": citations.len(),
+            "citations": citations,
+            "span_count": spans.len(),
+            "spans": spans,
+        })))
+    } else {
+        Ok(Json(json!({
+            "corpus": corpus_s,
+            "source_id": source_id,
+            "count": citations.len(),
+            "citations": citations,
+        })))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,6 +380,14 @@ pub async fn export_evidence_pack(
                 .to_owned(),
         );
     }
+    let mut opp_refs: Vec<OpposabilityRef> = outcome
+        .hits
+        .iter()
+        .map(|(h, _)| OpposabilityRef {
+            corpus: h.document.corpus.to_string(),
+            source_id: h.document.source_id.clone(),
+        })
+        .collect();
     let mut items: Vec<ExportEvidenceItem> = outcome
         .hits
         .into_iter()
@@ -358,6 +466,10 @@ pub async fn export_evidence_pack(
                 .get("opposable_note")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            opp_refs.push(OpposabilityRef {
+                corpus: ext.corpus.clone(),
+                source_id: ext.source_id.clone(),
+            });
             items.push(ExportEvidenceItem {
                 corpus: ext.corpus,
                 source_id: ext.source_id,
@@ -373,6 +485,11 @@ pub async fn export_evidence_pack(
             });
         }
     }
+    let opposability = if opp_refs.is_empty() {
+        None
+    } else {
+        Some(run_opposability_audit(&state.store, &opp_refs, facts_date).await?)
+    };
     let pack = ExportPackInput {
         title: req
             .title
@@ -385,6 +502,7 @@ pub async fn export_evidence_pack(
         sufficient: facts_date.is_some() && !items.is_empty(),
         warnings,
         items,
+        opposability,
     };
     match req.format.to_ascii_lowercase().as_str() {
         "html" => Ok((
@@ -489,10 +607,17 @@ pub async fn list_calculators() -> Json<Value> {
     Json(json!({
         "calculators": [
             { "id": "ir", "title": "Impôt sur le revenu (barème 2026 / revenus 2025)", "cgi_ref": "CGI art. 197" },
+            { "id": "ir_complete", "title": "IR complet (décote, plafonnement QF, CEHR)", "cgi_ref": "CGI art. 197 / 223 sexies" },
             { "id": "is", "title": "Impôt sur les sociétés PME (15 % / 25 %)", "cgi_ref": "CGI art. 219 I-b" },
             { "id": "tva", "title": "Franchise en base de TVA (2025/2026)", "cgi_ref": "CGI art. 293 B" },
+            { "id": "tva_acomptes", "title": "Acomptes TVA régime réel simplifié (55 % / 40 %)", "cgi_ref": "CGI art. 287" },
             { "id": "micro", "title": "Micro-BIC / Micro-BNC (plafonds & abattements 2026)", "cgi_ref": "CGI art. 50-0 / 102 ter" },
-            { "id": "pfu", "title": "PFU (30 % 2025 / 31,4 % 2026) vs barème (abattement 40 %)", "cgi_ref": "CGI art. 200 A / 158, 3-2°" }
+            { "id": "pfu", "title": "PFU (30 % 2025 / 31,4 % 2026) vs barème (abattement 40 %)", "cgi_ref": "CGI art. 200 A / 158, 3-2°" },
+            { "id": "structure", "title": "Comparateur Micro vs EURL (IS) vs SASU (IS)", "cgi_ref": "CGI art. 219 / 200 A / 50-0" },
+            { "id": "reprise", "title": "Délai de reprise / prescription fiscale", "cgi_ref": "LPF art. L. 169–L. 186" },
+            { "id": "reclamation", "title": "Délai de réclamation contentieuse", "cgi_ref": "LPF art. R.* 196-1 / R.* 196-2" },
+            { "id": "rectification", "title": "Délai de réponse à proposition de rectification", "cgi_ref": "LPF art. L. 57" },
+            { "id": "penalties", "title": "Intérêts de retard & majorations", "cgi_ref": "CGI art. 1727 / 1728 / 1729" }
         ]
     }))
 }
@@ -525,6 +650,43 @@ pub async fn run_calculator(
             let req: PfuVsBaremeRequest =
                 serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
             serde_json::to_value(compare_pfu_vs_bareme(&req).map_err(bad)?).unwrap_or(Value::Null)
+        }
+        "ir_complete" => {
+            let req: IrCompleteRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_ir_complete(&req).map_err(bad)?).unwrap_or(Value::Null)
+        }
+        "tva_acomptes" => {
+            let req: TvaAcomptesRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_tva_acomptes(&req).map_err(bad)?).unwrap_or(Value::Null)
+        }
+        "structure" => {
+            let req: StructureCompareRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(compare_structures(&req).map_err(bad)?).unwrap_or(Value::Null)
+        }
+        "reprise" => {
+            let req: RepriseRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_reprise(&req).map_err(bad)?).unwrap_or(Value::Null)
+        }
+        "reclamation" => {
+            let req: ReclamationRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_reclamation_deadline(&req).map_err(bad)?)
+                .unwrap_or(Value::Null)
+        }
+        "rectification" => {
+            let req: RectificationRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_rectification_deadline(&req).map_err(bad)?)
+                .unwrap_or(Value::Null)
+        }
+        "penalties" => {
+            let req: PenaltiesRequest =
+                serde_json::from_value(payload).map_err(|e| bad(e.to_string()))?;
+            serde_json::to_value(calculate_penalties(&req).map_err(bad)?).unwrap_or(Value::Null)
         }
         other => {
             return Err(ApiError::new(
@@ -707,4 +869,752 @@ pub async fn delete_note(
         ));
     }
     Ok(Json(json!({ "deleted": true })))
+}
+
+// ---- Step 1: Draft Citation Auditor & Step 2: Opposability Report ----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OpposabilityRef {
+    pub corpus: String,
+    pub source_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditCitationsRequest {
+    pub text: String,
+    #[serde(default)]
+    pub facts_date: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditOpposabilityRequest {
+    pub refs: Vec<OpposabilityRef>,
+    #[serde(default)]
+    pub facts_date: Option<String>,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+pub(crate) fn to_version_snapshots(
+    versions: &[frenchadmin_domain::LegalVersion],
+) -> Vec<VersionSnapshot> {
+    versions
+        .iter()
+        .map(|v| VersionSnapshot {
+            version_id: v.version_id.to_string(),
+            version_key: v.version_key.clone(),
+            valid_from: v.valid_from,
+            valid_to: v.valid_to,
+            publication_date: v.publication_date,
+            status: if v.status.is_empty() {
+                None
+            } else {
+                Some(v.status.clone())
+            },
+        })
+        .collect()
+}
+
+pub(crate) fn jade_publication_tier(raw: &Value) -> Option<String> {
+    let raw_tier = raw
+        .pointer("/meta_juri_admin/publi_recueil")
+        .or_else(|| raw.pointer("/meta_juri/publie"))
+        .and_then(Value::as_str)?;
+    let up = raw_tier.trim().to_ascii_uppercase();
+    match up.as_str() {
+        "A" => Some("Publié au Recueil Lebon".to_owned()),
+        "B" => Some("Mentionné aux tables du Recueil Lebon".to_owned()),
+        "C" => Some("Inédit".to_owned()),
+        "" => None,
+        _ => Some(raw_tier.to_owned()),
+    }
+}
+
+pub async fn run_citation_audit(
+    store: &crate::store::AppStore,
+    text: &str,
+    facts_date: Option<chrono::NaiveDate>,
+) -> Result<frenchadmin_retrieval::CitationAuditReport, crate::store::AppStoreError> {
+    let mentions = frenchadmin_crossref::extract_mentions(text, None, facts_date, &[], false);
+    let mut items = Vec::with_capacity(mentions.len());
+    for m in &mentions {
+        if let Some(ext) = external_audit_item(m) {
+            items.push(ext);
+            continue;
+        }
+        let Some(lookup_key) = lookup_key_for_mention(m) else {
+            continue;
+        };
+        let mut matches = store.lookup_documents(lookup_key.clone(), 5).await?;
+        if matches.is_empty() && m.normalized_surface != lookup_key {
+            matches = store
+                .lookup_documents(m.normalized_surface.clone(), 5)
+                .await?;
+        }
+        if matches.is_empty() {
+            items.push(frenchadmin_retrieval::CitationAuditItem {
+                start: m.span.start,
+                end: m.span.end,
+                raw_surface: m.raw_surface.clone(),
+                normalized_surface: m.normalized_surface.clone(),
+                status: CitationAuditStatus::Unresolved,
+                corpus: None,
+                source_id: None,
+                title: None,
+                version_status: None,
+                valid_from: None,
+                valid_to: None,
+                publication_date: None,
+                official_url: None,
+                warnings: vec![
+                    "Référence introuvable dans le corpus local (vérifier le périmètre ingéré)."
+                        .to_owned(),
+                ],
+                candidates: Vec::new(),
+            });
+            continue;
+        }
+        // Check if multiple distinct core docs match ambiguously
+        if matches.len() > 1 {
+            let distinct: Vec<AuditCandidate> = matches
+                .iter()
+                .map(|cand| AuditCandidate {
+                    corpus: cand.corpus.clone(),
+                    source_id: cand.source_id.clone(),
+                    title: cand.title.clone(),
+                })
+                .collect();
+            let first = &matches[0];
+            let second = &matches[1];
+            // Only flag ambiguous if both have same corpus and look equally unspecific
+            if first.corpus == second.corpus
+                && !m
+                    .raw_surface
+                    .to_ascii_uppercase()
+                    .contains(&first.source_id.to_ascii_uppercase())
+            {
+                items.push(frenchadmin_retrieval::CitationAuditItem {
+                    start: m.span.start,
+                    end: m.span.end,
+                    raw_surface: m.raw_surface.clone(),
+                    normalized_surface: m.normalized_surface.clone(),
+                    status: CitationAuditStatus::Ambiguous,
+                    corpus: None,
+                    source_id: None,
+                    title: None,
+                    version_status: None,
+                    valid_from: None,
+                    valid_to: None,
+                    publication_date: None,
+                    official_url: None,
+                    warnings: vec![format!(
+                        "{} candidats correspondent à cette mention ; préciser le code ou l'identifiant.",
+                        distinct.len()
+                    )],
+                    candidates: distinct,
+                });
+                continue;
+            }
+        }
+        let top = &matches[0];
+        if let Ok(corpus) = top.corpus.parse::<Corpus>()
+            && let Some(view) = store.get_document(corpus, top.source_id.clone()).await?
+        {
+            let snapshots = to_version_snapshots(&view.versions);
+            items.push(classify_core_version_for_audit(
+                m,
+                &top.corpus,
+                &top.source_id,
+                view.document.title.clone(),
+                &snapshots,
+                facts_date,
+                view.document.canonical_uri.clone(),
+            ));
+            continue;
+        }
+        // Fallback for supplementary documents
+        items.push(frenchadmin_retrieval::CitationAuditItem {
+            start: m.span.start,
+            end: m.span.end,
+            raw_surface: m.raw_surface.clone(),
+            normalized_surface: m.normalized_surface.clone(),
+            status: CitationAuditStatus::Active,
+            corpus: Some(top.corpus.clone()),
+            source_id: Some(top.source_id.clone()),
+            title: top.title.clone(),
+            version_status: None,
+            valid_from: None,
+            valid_to: None,
+            publication_date: None,
+            official_url: top.canonical_uri.clone(),
+            warnings: if top.corpus == "rep_min" && !top.opposable_l80a {
+                vec!["Réponse ministérielle sans date JO explicite : opposabilité L. 80 A non confirmée.".to_owned()]
+            } else {
+                Vec::new()
+            },
+            candidates: Vec::new(),
+        });
+    }
+    Ok(build_audit_report(facts_date, items))
+}
+
+pub async fn run_opposability_audit(
+    store: &crate::store::AppStore,
+    refs: &[OpposabilityRef],
+    facts_date: Option<chrono::NaiveDate>,
+) -> Result<OpposabilityReport, crate::store::AppStoreError> {
+    let mut entries = Vec::with_capacity(refs.len());
+    for r in refs.iter().take(100) {
+        let corpus_s = r.corpus.trim().to_ascii_lowercase();
+        let source_id = r.source_id.trim();
+        if source_id.is_empty() {
+            continue;
+        }
+        if let Ok(corpus) = corpus_s.parse::<Corpus>() {
+            if let Some(view) = store.get_document(corpus, source_id.to_owned()).await? {
+                let snapshots = to_version_snapshots(&view.versions);
+                let tier = if corpus_s == "jade" {
+                    view.versions
+                        .last()
+                        .and_then(|v| jade_publication_tier(&v.raw_metadata))
+                } else {
+                    None
+                };
+                let backlinks_count = if corpus_s == "jade" {
+                    let eid = format!("{corpus_s}:{source_id}");
+                    store
+                        .incoming_citations(eid, facts_date, 50)
+                        .await
+                        .ok()
+                        .map(|b| b.len())
+                } else {
+                    None
+                };
+                entries.push(evaluate_core_opposability(
+                    &corpus_s,
+                    source_id,
+                    view.document.title.clone(),
+                    &snapshots,
+                    facts_date,
+                    tier,
+                    backlinks_count,
+                    view.document.canonical_uri.clone(),
+                ));
+                continue;
+            }
+        } else if let Ok(ext_corpus) = corpus_s.parse::<ExtCorpus>()
+            && let Some(ext) = store
+                .get_ext_document(ext_corpus, source_id.to_owned())
+                .await?
+        {
+            let pd = ext
+                .publication_date
+                .as_deref()
+                .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            let vf = ext
+                .valid_from
+                .as_deref()
+                .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            let vt = ext
+                .valid_to
+                .as_deref()
+                .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+            entries.push(evaluate_ext_opposability(
+                &ext.corpus,
+                &ext.source_id,
+                Some(ext.title),
+                pd,
+                vf,
+                vt,
+                ext.opposable_l80a,
+                facts_date,
+                ext.canonical_uri,
+            ));
+            continue;
+        }
+        entries.push(OpposabilityEntry {
+            corpus: corpus_s,
+            source_id: source_id.to_owned(),
+            title: None,
+            facts_date: facts_date.map(|d| d.to_string()),
+            status: frenchadmin_retrieval::OpposabilityStatus::UnknownDates,
+            opposable_l80a: false,
+            retroactive_publication: false,
+            applicable_version: None,
+            publication_tier: None,
+            later_backlinks_count: None,
+            warnings: vec!["Document introuvable dans le corpus local.".to_owned()],
+            notes: Vec::new(),
+            official_url: None,
+        });
+    }
+    Ok(build_opposability_report(facts_date, entries))
+}
+
+pub async fn audit_citations(
+    State(state): State<AppState>,
+    Json(req): Json<AuditCitationsRequest>,
+) -> Result<Response, ApiError> {
+    if req.text.len() > MAX_AUDIT_INPUT_BYTES {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            format!("text exceeds maximum size of {MAX_AUDIT_INPUT_BYTES} bytes"),
+        ));
+    }
+    if req.text.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "EMPTY_TEXT",
+            "text must not be empty",
+        ));
+    }
+    let facts_date = match req.facts_date.as_deref() {
+        Some(v) if !v.trim().is_empty() => Some(parse_date(v)?),
+        _ => None,
+    };
+    let report = run_citation_audit(&state.store, &req.text, facts_date).await?;
+    if matches!(
+        req.format
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("markdown" | "md")
+    ) {
+        return Ok((
+            [(CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            render_audit_markdown(&report),
+        )
+            .into_response());
+    }
+    Ok(Json(serde_json::to_value(report).unwrap_or(Value::Null)).into_response())
+}
+pub async fn audit_opposability(
+    State(state): State<AppState>,
+    Json(req): Json<AuditOpposabilityRequest>,
+) -> Result<Response, ApiError> {
+    if req.refs.is_empty() {
+        return Err(ApiError::bad_request(
+            "EMPTY_REFS",
+            "refs must contain at least one document reference",
+        ));
+    }
+    if req.refs.len() > 100 {
+        return Err(ApiError::bad_request(
+            "TOO_MANY_REFS",
+            "at most 100 references per request are permitted",
+        ));
+    }
+    let facts_date = match req.facts_date.as_deref() {
+        Some(v) if !v.trim().is_empty() => Some(parse_date(v)?),
+        _ => None,
+    };
+    let report = run_opposability_audit(&state.store, &req.refs, facts_date).await?;
+    if matches!(
+        req.format
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("markdown" | "md")
+    ) {
+        return Ok((
+            [(CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            render_opposability_markdown(&report),
+        )
+            .into_response());
+    }
+    Ok(Json(serde_json::to_value(report).unwrap_or(Value::Null)).into_response())
+}
+
+// ---- Step 4: .ics exports ----
+
+#[derive(Debug, Deserialize)]
+pub struct CalendarIcsQuery {
+    #[serde(default)]
+    pub regime: Option<String>,
+    #[serde(default = "default_ics_year")]
+    pub year: i32,
+}
+
+fn default_ics_year() -> i32 {
+    2026
+}
+
+pub async fn calendar_ics(Query(query): Query<CalendarIcsQuery>) -> Result<Response, ApiError> {
+    let year = query.year.clamp(2020, 2100);
+    let deadlines = tax_calendar(query.regime.as_deref());
+    let events: Vec<CalendarEvent> = deadlines
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, dl)| {
+            let rule_low = dl.deadline_rule.to_lowercase();
+            let (m, d) = if rule_low.contains("janvier") {
+                (1, 15)
+            } else if rule_low.contains("mai") {
+                (5, 15)
+            } else if rule_low.contains("juillet") {
+                (7, 15)
+            } else if rule_low.contains("décembre") || rule_low.contains("decembre") {
+                (12, 15)
+            } else {
+                ((i as u32 % 12) + 1, 15)
+            };
+            chrono::NaiveDate::from_ymd_opt(year, m, d).map(|date| CalendarEvent {
+                summary: format!("{} ({})", dl.obligation, dl.form),
+                date,
+                description: format!(
+                    "{} — {} (règle : {})",
+                    dl.regime, dl.cgi_ref, dl.deadline_rule
+                ),
+                category: dl.regime.to_owned(),
+            })
+        })
+        .collect();
+    let ics = render_ics_calendar(&format!("Échéancier Fiscal {year}"), &events);
+    Ok((
+        [
+            (CONTENT_TYPE, "text/calendar; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"echeancier-fiscal.ics\"",
+            ),
+        ],
+        ics,
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProcedureIcsItem {
+    pub summary: String,
+    pub date: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_proc_cat")]
+    pub category: String,
+}
+
+fn default_proc_cat() -> String {
+    "CONTENTIEUX".to_owned()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProcedureIcsRequest {
+    #[serde(default = "default_ics_title")]
+    pub calendar_name: String,
+    pub events: Vec<ProcedureIcsItem>,
+}
+
+fn default_ics_title() -> String {
+    "Échéances Contentieuses FrenchAdmin".to_owned()
+}
+
+pub async fn procedure_ics(Json(req): Json<ProcedureIcsRequest>) -> Result<Response, ApiError> {
+    if req.events.is_empty() || req.events.len() > 200 {
+        return Err(ApiError::bad_request(
+            "INVALID_EVENTS",
+            "events must contain between 1 and 200 entries",
+        ));
+    }
+    let mut events = Vec::with_capacity(req.events.len());
+    for ev in req.events {
+        let date = parse_date(&ev.date)?;
+        events.push(CalendarEvent {
+            summary: ev.summary,
+            date,
+            description: ev.description,
+            category: ev.category,
+        });
+    }
+    let ics = render_ics_calendar(&req.calendar_name, &events);
+    Ok((
+        [
+            (CONTENT_TYPE, "text/calendar; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment; filename=\"procedure-fiscale.ics\"",
+            ),
+        ],
+        ics,
+    )
+        .into_response())
+}
+
+// ---- Step 5: Deterministic Procedural Templates ----
+
+pub async fn list_templates() -> Json<Value> {
+    Json(json!({ "templates": frenchadmin_retrieval::TEMPLATES }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenderTemplateRequest {
+    #[serde(default)]
+    pub client_name: Option<String>,
+    #[serde(default)]
+    pub dossier_ref: Option<String>,
+    #[serde(default)]
+    pub facts_date: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub refs: Vec<OpposabilityRef>,
+    #[serde(default = "default_template_format")]
+    pub format: String,
+}
+
+fn default_template_format() -> String {
+    "json".to_owned()
+}
+
+pub async fn render_template_endpoint(
+    State(state): State<AppState>,
+    Path(template_id): Path<String>,
+    Json(req): Json<RenderTemplateRequest>,
+) -> Result<Response, ApiError> {
+    let facts_date = match req.facts_date.as_deref() {
+        Some(s) if !s.trim().is_empty() => Some(parse_date(s)?),
+        _ => None,
+    };
+    let mut citations = Vec::new();
+    for r in &req.refs {
+        let cs = r.corpus.trim().to_ascii_lowercase();
+        let sid = r.source_id.trim();
+        let (title, official_url) = if let Ok(c) = cs.parse::<Corpus>() {
+            match state.store.get_document(c, sid.to_owned()).await? {
+                Some(v) => (v.document.title, v.document.canonical_uri),
+                None => (None, None),
+            }
+        } else if let Ok(ec) = cs.parse::<ExtCorpus>() {
+            match state.store.get_ext_document(ec, sid.to_owned()).await? {
+                Some(e) => (Some(e.title), e.canonical_uri),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        citations.push(frenchadmin_retrieval::TemplateCitation {
+            corpus: cs,
+            source_id: sid.to_owned(),
+            title,
+            official_url,
+        });
+    }
+    let opposability = if req.refs.is_empty() {
+        None
+    } else {
+        Some(run_opposability_audit(&state.store, &req.refs, facts_date).await?)
+    };
+    let rendered =
+        frenchadmin_retrieval::render_template(&frenchadmin_retrieval::TemplateRenderInput {
+            template_id,
+            client_name: req.client_name,
+            dossier_ref: req.dossier_ref,
+            facts_date: req.facts_date,
+            summary: req.summary,
+            citations,
+            opposability,
+        })
+        .map_err(|e| ApiError::new(StatusCode::NOT_FOUND, "UNKNOWN_TEMPLATE", e))?;
+    match req.format.to_ascii_lowercase().as_str() {
+        "html" => Ok((
+            [(CONTENT_TYPE, "text/html; charset=utf-8")],
+            frenchadmin_retrieval::render_template_html(&rendered),
+        )
+            .into_response()),
+        "markdown" | "md" => Ok((
+            [(CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            rendered.markdown,
+        )
+            .into_response()),
+        _ => Ok(Json(serde_json::to_value(rendered).unwrap_or(Value::Null)).into_response()),
+    }
+}
+
+// ---- Step 8: 360° "Dossier d'article" Bundle ----
+
+#[derive(Debug, Deserialize)]
+pub struct BundleQuery {
+    #[serde(default)]
+    pub facts_date: Option<String>,
+}
+
+pub async fn document_bundle(
+    State(state): State<AppState>,
+    role_ext: Option<axum::Extension<crate::Role>>,
+    Path((corpus_s, source_id)): Path<(String, String)>,
+    Query(query): Query<BundleQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let corpus: Corpus = corpus_s.parse().map_err(|_| {
+        ApiError::bad_request("INVALID_CORPUS", format!("unknown corpus {corpus_s:?}"))
+    })?;
+    let facts_date = match query.facts_date.as_deref() {
+        Some(s) if !s.trim().is_empty() => Some(parse_date(s)?),
+        _ => None,
+    };
+    let view = state
+        .store
+        .get_document(corpus, source_id.clone())
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "NOT_FOUND", "document not found"))?;
+    let entity_id = format!("{}:{}", corpus.as_str(), source_id);
+    let mut backlinks = state
+        .store
+        .incoming_citations(entity_id.clone(), facts_date, 100)
+        .await?;
+    if backlinks.is_empty() {
+        backlinks = state
+            .store
+            .incoming_citations(source_id.clone(), facts_date, 100)
+            .await?;
+    }
+    let doctrine_bofip: Vec<_> = backlinks
+        .iter()
+        .filter(|b| b.source_corpus.as_deref() == Some("bofip"))
+        .cloned()
+        .collect();
+    let jurisprudence_jade: Vec<_> = backlinks
+        .iter()
+        .filter(|b| b.source_corpus.as_deref() == Some("jade"))
+        .cloned()
+        .collect();
+    let autres_textes: Vec<_> = backlinks
+        .iter()
+        .filter(|b| !matches!(b.source_corpus.as_deref(), Some("bofip" | "jade")))
+        .cloned()
+        .collect();
+
+    let ext_q = view
+        .document
+        .title
+        .clone()
+        .unwrap_or_else(|| source_id.clone());
+    let ext_hits = state
+        .store
+        .search_ext_documents(ext_q, None, 12)
+        .await
+        .unwrap_or_default();
+    let rep_min: Vec<_> = ext_hits
+        .iter()
+        .filter(|e| e.corpus == "rep_min")
+        .cloned()
+        .collect();
+    let conventions: Vec<_> = ext_hits
+        .iter()
+        .filter(|e| e.corpus == "convention_fiscale")
+        .cloned()
+        .collect();
+    let judilibre: Vec<_> = ext_hits
+        .iter()
+        .filter(|e| e.corpus == "judilibre_cass")
+        .cloned()
+        .collect();
+
+    let can_read_notes = role_ext
+        .map(|axum::Extension(r)| r >= crate::Role::Reviewer)
+        .unwrap_or(!state.rbac.is_enabled());
+    let cabinet_notes = if can_read_notes {
+        state
+            .store
+            .list_cabinet_notes(Some(entity_id.clone()))
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let opp = run_opposability_audit(
+        &state.store,
+        &[OpposabilityRef {
+            corpus: corpus_s.clone(),
+            source_id: source_id.clone(),
+        }],
+        facts_date,
+    )
+    .await?;
+
+    Ok(Json(json!({
+        "entity_id": entity_id,
+        "facts_date": facts_date.map(|d| d.to_string()),
+        "texte": {
+            "document": view.document,
+            "version_count": view.versions.len(),
+            "opposability": opp.items.first(),
+            "autres_textes": autres_textes,
+        },
+        "doctrine_opposable": {
+            "bofip": doctrine_bofip,
+            "rep_min": rep_min,
+        },
+        "jurisprudence": {
+            "jade": jurisprudence_jade,
+            "judilibre_cass": judilibre,
+        },
+        "conventions_fiscales": conventions,
+        "cabinet_notes_included": can_read_notes,
+        "cabinet_notes": cabinet_notes,
+    })))
+}
+
+// ---- Step 11: Watch Atom Feed ----
+
+pub async fn watch_feed_atom(
+    State(state): State<AppState>,
+    Query(query): Query<WatchDiffQuery>,
+) -> Result<Response, ApiError> {
+    let matches = state.store.watch_diff(query.since_run_id).await?;
+    let mut entries = Vec::with_capacity(matches.len());
+    for m in matches {
+        let mut word_changes_preview = Vec::new();
+        if let Ok(c) = m.corpus.parse::<Corpus>()
+            && let Ok(Some(view)) = state.store.get_document(c, m.source_id.clone()).await
+            && view.versions.len() >= 2
+        {
+            let before_v = &view.versions[view.versions.len() - 2];
+            let after_v = &view.versions[view.versions.len() - 1];
+            let body_for = |vid| {
+                view.units
+                    .iter()
+                    .filter(|u| u.unit.version_id == Some(vid))
+                    .map(|u| u.unit.display_text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let d = diff_text(
+                &body_for(before_v.version_id),
+                &body_for(after_v.version_id),
+            );
+            word_changes_preview = d.word_changes.into_iter().take(3).collect();
+        }
+        // Privacy: public Atom feed ALWAYS leaves affected_dossiers empty.
+        entries.push(frenchadmin_retrieval::WatchDigestEntry {
+            watch_id: m.watch_id,
+            label: m.label,
+            pattern: m.pattern,
+            match_reason: m.match_reason,
+            corpus: m.corpus,
+            source_id: m.source_id,
+            title: m.title,
+            observed_at: m.observed_at,
+            word_changes_preview,
+            affected_dossiers: Vec::new(),
+        });
+    }
+    let updated = entries
+        .first()
+        .map(|e| e.observed_at.clone())
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+    let xml = frenchadmin_retrieval::render_watch_atom(
+        "FrenchAdmin — Veille Fiscale",
+        &updated,
+        &entries,
+    );
+    Ok(([(CONTENT_TYPE, "application/atom+xml; charset=utf-8")], xml).into_response())
+}
+
+// ---- Step 12: Corpus Trust & Freshness ----
+
+pub async fn corpus_health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let report = state.store.corpus_health_report().await?;
+    Ok(Json(serde_json::to_value(report).unwrap_or(Value::Null)))
 }

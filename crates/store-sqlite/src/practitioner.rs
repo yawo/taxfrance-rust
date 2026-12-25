@@ -754,4 +754,157 @@ impl SqliteStore {
         }
         Ok(hits)
     }
+
+    /// Compute corpus freshness, missing validity dates, crossref resolution rates,
+    /// supplementary corpus counts, and embedding space coverage.
+    pub fn corpus_health_report(&self) -> Result<CorpusHealthReport, StoreError> {
+        let today = Utc::now().date_naive();
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT d.corpus,
+                        COUNT(DISTINCT d.document_pk),
+                        MAX(v.publication_date),
+                        SUM(CASE WHEN v.valid_from IS NULL THEN 1 ELSE 0 END),
+                        COUNT(v.version_pk)
+                 FROM legal_document d
+                 LEFT JOIN document_version v ON v.document_pk = d.document_pk
+                 GROUP BY d.corpus
+                 ORDER BY d.corpus ASC",
+            )?;
+            let mut corpora: Vec<CorpusHealthRow> = stmt
+                .query_map([], |row| {
+                    let corpus: String = row.get(0)?;
+                    let documents: i64 = row.get(1)?;
+                    let latest_pub: Option<String> = row.get(2)?;
+                    let missing_vf: i64 = row.get(3)?;
+                    let total_ver: i64 = row.get(4)?;
+                    let missing_pct = if total_ver > 0 {
+                        ((missing_vf as f64 / total_ver as f64) * 1000.0).round() / 10.0
+                    } else {
+                        0.0
+                    };
+                    Ok(CorpusHealthRow {
+                        corpus,
+                        documents,
+                        latest_publication_date: latest_pub,
+                        latest_ingest_at: None,
+                        days_since_latest_ingest: None,
+                        missing_valid_from_pct: missing_pct,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            for row in &mut corpora {
+                let latest_ing: Option<String> = conn
+                    .query_row(
+                        "SELECT MAX(COALESCE(finished_at, started_at)) FROM ingest_run WHERE corpus = ?1",
+                        params![row.corpus],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                if let Some(ref ts) = latest_ing
+                    && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts)
+                {
+                    row.days_since_latest_ingest =
+                        Some((today - dt.date_naive()).num_days().max(0));
+                }
+                row.latest_ingest_at = latest_ing;
+            }
+
+            let mut mstmt = conn.prepare(
+                "SELECT resolution_status, COUNT(*) FROM reference_mention GROUP BY resolution_status",
+            )?;
+            let mut crossref = CrossrefHealthSummary::default();
+            for pair in mstmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (st, n) = pair?;
+                match st.as_str() {
+                    "resolved" | "reviewed" => crossref.resolved += n,
+                    "ambiguous" => crossref.ambiguous += n,
+                    "external" => crossref.external += n,
+                    _ => crossref.unresolved += n,
+                }
+            }
+
+            let mut ext_counts = std::collections::BTreeMap::new();
+            for c in ExtCorpus::ALL {
+                ext_counts.insert(c.as_str().to_owned(), 0i64);
+            }
+            let mut estmt = conn.prepare(
+                "SELECT corpus, COUNT(*) FROM supplementary_document GROUP BY corpus",
+            )?;
+            for pair in estmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (c, n) = pair?;
+                ext_counts.insert(c, n);
+            }
+
+            let total_chunks: i64 =
+                conn.query_row("SELECT COUNT(*) FROM chunk", [], |r| r.get(0))?;
+            let active_space: Option<String> = conn
+                .query_row(
+                    "SELECT space_id FROM embedding_space WHERE state = 'active' LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let embedded_chunks = match active_space.as_deref() {
+                Some(sid) => conn.query_row(
+                    "SELECT COUNT(*) FROM chunk_vector WHERE space_id = ?1",
+                    params![sid],
+                    |r| r.get(0),
+                )?,
+                None => 0,
+            };
+            let coverage_pct = if total_chunks > 0 {
+                ((embedded_chunks as f64 / total_chunks as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+
+            Ok(CorpusHealthReport {
+                retrieval_mode: if active_space.is_some() && embedded_chunks > 0 {
+                    "hybrid_rrf".to_owned()
+                } else {
+                    "fts_only".to_owned()
+                },
+                active_embedding_space: active_space,
+                total_chunks,
+                embedded_chunks,
+                embedding_coverage_pct: coverage_pct,
+                corpora,
+                supplementary_counts: ext_counts,
+                crossref,
+            })
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CrossrefHealthSummary {
+    pub resolved: i64,
+    pub ambiguous: i64,
+    pub external: i64,
+    pub unresolved: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CorpusHealthRow {
+    pub corpus: String,
+    pub documents: i64,
+    pub latest_publication_date: Option<String>,
+    pub latest_ingest_at: Option<String>,
+    pub days_since_latest_ingest: Option<i64>,
+    pub missing_valid_from_pct: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CorpusHealthReport {
+    pub retrieval_mode: String,
+    pub active_embedding_space: Option<String>,
+    pub total_chunks: i64,
+    pub embedded_chunks: i64,
+    pub embedding_coverage_pct: f64,
+    pub corpora: Vec<CorpusHealthRow>,
+    pub supplementary_counts: std::collections::BTreeMap<String, i64>,
+    pub crossref: CrossrefHealthSummary,
 }

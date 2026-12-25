@@ -13,8 +13,8 @@ async fn postgres_conformance_fts_pgvector_cte_and_privacy() {
         return;
     };
     let store = PostgresStore::connect(&url, 4).await.unwrap();
-    assert_eq!(store.migrate().await.unwrap(), 5);
-    assert_eq!(store.schema_version().await.unwrap(), Some(5));
+    assert_eq!(store.migrate().await.unwrap(), 6);
+    assert_eq!(store.schema_version().await.unwrap(), Some(6));
 
     let xml = r#"<ARTICLE>
       <META>
@@ -174,4 +174,41 @@ async fn postgres_conformance_fts_pgvector_cte_and_privacy() {
     assert!(store.put_decision_record(&rec).await.is_err());
     rec.cache_scope = CacheScope::PublicIngest;
     store.put_decision_record(&rec).await.unwrap();
+
+    // Schema v6: private dossier CRUD, drift, referencing lookup & corpus health report.
+    let dos = store
+        .create_dossier(
+            "PG Conformance Dossier",
+            "PG-REF-1",
+            NaiveDate::from_ymd_opt(2025, 6, 1),
+            "Confidential PG test",
+            "tester",
+        )
+        .await
+        .unwrap();
+    let item = store
+        .add_dossier_item(
+            &dos.dossier_id,
+            "document",
+            Some("legi"),
+            Some("LEGIARTI_PG_CONFORM_1"),
+            Some("stale-version-id"),
+            Some("stale-digest"),
+            &serde_json::json!({ "note": "check" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(item.dossier_id, dos.dossier_id);
+    let refs = store
+        .dossiers_referencing_document("legi", "LEGIARTI_PG_CONFORM_1")
+        .await
+        .unwrap();
+    assert!(refs.iter().any(|(id, _)| id == &dos.dossier_id));
+    let drifts = store.dossier_drift(&dos.dossier_id).await.unwrap();
+    assert_eq!(drifts.len(), 1);
+    assert_eq!(drifts[0].drift_kind, "modified");
+    let health = store.corpus_health_report().await.unwrap();
+    assert_eq!(health.retrieval_mode, "hybrid_rrf");
+    assert_eq!(health.embedded_chunks, 1);
+    assert!(store.delete_dossier(&dos.dossier_id).await.unwrap());
 }

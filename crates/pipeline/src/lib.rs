@@ -10,6 +10,8 @@
 //! atomically only after the whole source is accepted. Rejected archives leave
 //! no canonical documents or member artifact records behind.
 
+pub mod fetch;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

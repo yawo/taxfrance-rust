@@ -5,7 +5,7 @@
 //! provides the dev lexical index with an explicit non-French-stemming
 //! tokenizer.
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 pub const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -424,4 +424,33 @@ CREATE TABLE IF NOT EXISTS cabinet_note (
 );
 CREATE INDEX IF NOT EXISTS cabinet_note_entity
   ON cabinet_note(entity_id, updated_at);
+
+-- v6 STRICT PRIVACY BOUNDARY: private client dossiers are local-only and must NEVER
+-- be joined into public corpus search, ingest, crossref, or hosted Jev requests.
+CREATE TABLE IF NOT EXISTS dossier (
+  dossier_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  client_ref TEXT NOT NULL DEFAULT '',
+  facts_date TEXT,
+  summary TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT 'cabinet',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dossier_item (
+  item_id TEXT PRIMARY KEY,
+  dossier_id TEXT NOT NULL REFERENCES dossier(dossier_id) ON DELETE CASCADE,
+  item_kind TEXT NOT NULL CHECK(item_kind IN ('document','ext_document','note','calculation')),
+  corpus TEXT,
+  source_id TEXT,
+  pinned_version_id TEXT,
+  pinned_content_digest TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dossier_item_dossier
+  ON dossier_item(dossier_id, created_at);
+CREATE INDEX IF NOT EXISTS dossier_item_doc
+  ON dossier_item(corpus, source_id);
 "#;

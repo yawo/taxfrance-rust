@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub mod mcp;
+pub mod routes_dossiers;
 pub mod routes_practitioner;
 pub mod routes_v1;
 pub mod store;
@@ -171,7 +172,19 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/documents/{corpus}/{source_id}/citations",
             get(routes_practitioner::document_citations),
         )
+        .route(
+            "/api/v1/documents/{corpus}/{source_id}/bundle",
+            get(routes_practitioner::document_bundle),
+        )
         .route("/api/v1/lookup", get(routes_practitioner::lookup))
+        .route(
+            "/api/v1/audit-citations",
+            post(routes_practitioner::audit_citations),
+        )
+        .route(
+            "/api/v1/audit-opposability",
+            post(routes_practitioner::audit_opposability),
+        )
         .route(
             "/api/v1/export",
             post(routes_practitioner::export_evidence_pack),
@@ -183,6 +196,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/watchlists/diff",
             get(routes_practitioner::watch_diff),
+        )
+        .route(
+            "/api/v1/watchlists/feed.xml",
+            get(routes_practitioner::watch_feed_atom),
         )
         .route(
             "/api/v1/watchlists/{watch_id}",
@@ -197,6 +214,26 @@ pub fn router(state: AppState) -> Router {
             post(routes_practitioner::run_calculator),
         )
         .route("/api/v1/calendar", get(routes_practitioner::calendar))
+        .route(
+            "/api/v1/calendar.ics",
+            get(routes_practitioner::calendar_ics),
+        )
+        .route(
+            "/api/v1/procedure/ics",
+            post(routes_practitioner::procedure_ics),
+        )
+        .route(
+            "/api/v1/templates",
+            get(routes_practitioner::list_templates),
+        )
+        .route(
+            "/api/v1/templates/{template_id}/render",
+            post(routes_practitioner::render_template_endpoint),
+        )
+        .route(
+            "/api/v1/health/corpus",
+            get(routes_practitioner::corpus_health),
+        )
         .route(
             "/api/v1/ext-corpora",
             get(routes_practitioner::list_ext_corpora),
@@ -218,6 +255,32 @@ pub fn router(state: AppState) -> Router {
             get(routes_practitioner::list_notes_for_entity)
                 .delete(routes_practitioner::delete_note),
         )
+        .route(
+            "/api/v1/dossiers",
+            get(routes_dossiers::list_dossiers).post(routes_dossiers::create_dossier),
+        )
+        .route(
+            "/api/v1/dossiers/{dossier_id}",
+            get(routes_dossiers::get_dossier)
+                .put(routes_dossiers::update_dossier)
+                .delete(routes_dossiers::delete_dossier),
+        )
+        .route(
+            "/api/v1/dossiers/{dossier_id}/items",
+            post(routes_dossiers::add_dossier_item),
+        )
+        .route(
+            "/api/v1/dossiers/{dossier_id}/items/{item_id}",
+            axum::routing::delete(routes_dossiers::delete_dossier_item),
+        )
+        .route(
+            "/api/v1/dossiers/{dossier_id}/drift",
+            get(routes_dossiers::dossier_drift),
+        )
+        .route(
+            "/api/v1/dossiers/{dossier_id}/export",
+            post(routes_dossiers::export_dossier),
+        )
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
 }
@@ -225,8 +288,8 @@ pub fn router(state: AppState) -> Router {
 fn required_role(method: &axum::http::Method, path: &str) -> Role {
     if path == "/metrics" {
         Role::Admin
-    } else if path.starts_with("/api/v1/notes") {
-        // Private cabinet notes are restricted to Reviewer+ for ALL methods (GET/POST/DELETE).
+    } else if path.starts_with("/api/v1/notes") || path.starts_with("/api/v1/dossiers") {
+        // Private cabinet notes and client dossiers are restricted to Reviewer+ for ALL methods.
         Role::Reviewer
     } else if matches!(
         method,
@@ -239,10 +302,11 @@ fn required_role(method: &axum::http::Method, path: &str) -> Role {
     }
 }
 
-async fn require_auth(State(state): State<AppState>, request: Request, next: Next) -> Response {
+async fn require_auth(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let has_single = state.auth_token.is_some();
     let has_rbac = state.rbac.is_enabled();
     if !has_single && !has_rbac {
+        request.extensions_mut().insert(Role::Admin);
         return next.run(request).await;
     }
     let Some(presented) = request
@@ -275,6 +339,7 @@ async fn require_auth(State(state): State<AppState>, request: Request, next: Nex
         )
         .into_response();
     }
+    request.extensions_mut().insert(granted);
     next.run(request).await
 }
 
@@ -365,6 +430,14 @@ pub(crate) struct SearchRequest {
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    modified_since: Option<String>,
+    #[serde(default = "default_true")]
+    expand_synonyms: bool,
+    #[serde(default)]
     facts_date: Option<String>,
     #[serde(default)]
     facets: Option<frenchadmin_retrieval::SearchFacets>,
@@ -379,10 +452,15 @@ pub(crate) fn default_true() -> bool {
 #[derive(Debug, Serialize)]
 struct SearchResponse {
     query: String,
+    expanded_query: Option<frenchadmin_retrieval::ExpandedQuery>,
     facts_date: Option<String>,
     temporal_policy: &'static str,
     retrieval_mode: &'static str,
     embedding_space_id: Option<String>,
+    total_available: usize,
+    offset: usize,
+    has_more: bool,
+    facet_counts: frenchadmin_retrieval::FacetCounts,
     hits: Vec<SearchHitDto>,
     supplementary_hits: Vec<frenchadmin_store_sqlite::practitioner::ExtSearchHit>,
 }
@@ -390,6 +468,7 @@ struct SearchResponse {
 pub(crate) struct HybridSearchOutcome {
     pub retrieval_mode: &'static str,
     pub embedding_space_id: Option<String>,
+    pub expanded_query: Option<frenchadmin_retrieval::ExpandedQuery>,
     pub hits: Vec<(SearchHitRecord, ScoreBreakdown)>,
     pub warnings: Vec<String>,
 }
@@ -401,8 +480,28 @@ pub(crate) async fn run_hybrid_search(
     facts_date: Option<NaiveDate>,
     facets: Option<&frenchadmin_retrieval::SearchFacets>,
 ) -> Result<HybridSearchOutcome, ApiError> {
-    let normalized = normalize_query(raw_query);
-    let candidate_limit = (limit * 4).clamp(20, 100);
+    run_hybrid_search_ext(state, raw_query, limit, facts_date, facets, true).await
+}
+
+pub(crate) async fn run_hybrid_search_ext(
+    state: &AppState,
+    raw_query: &str,
+    limit: usize,
+    facts_date: Option<NaiveDate>,
+    facets: Option<&frenchadmin_retrieval::SearchFacets>,
+    expand_synonyms: bool,
+) -> Result<HybridSearchOutcome, ApiError> {
+    let expanded_query = if expand_synonyms {
+        Some(frenchadmin_retrieval::expand_concepts(raw_query))
+    } else {
+        None
+    };
+    let effective_raw = expanded_query
+        .as_ref()
+        .map(|e| e.expanded.as_str())
+        .unwrap_or(raw_query);
+    let normalized = normalize_query(effective_raw);
+    let candidate_limit = (limit * 4).clamp(20, 120);
 
     let lex_hits = state
         .store
@@ -513,6 +612,7 @@ pub(crate) async fn run_hybrid_search(
         return Ok(HybridSearchOutcome {
             retrieval_mode: mode,
             embedding_space_id: space_id,
+            expanded_query,
             hits: out,
             warnings,
         });
@@ -561,6 +661,7 @@ pub(crate) async fn run_hybrid_search(
     Ok(HybridSearchOutcome {
         retrieval_mode: mode,
         embedding_space_id: space_id,
+        expanded_query,
         hits: out,
         warnings,
     })
@@ -570,6 +671,8 @@ pub(crate) async fn run_hybrid_search(
 pub(crate) struct SearchHitDto {
     score: f64,
     applicability: SearchApplicability,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    highlight_html: Option<String>,
     document: DocumentSummary,
     version: VersionDto,
     unit: UnitSummary,
@@ -693,13 +796,40 @@ async fn search(
     }
 
     let limit = request.limit.unwrap_or(10).clamp(1, 50);
+    let offset = request.offset.min(500);
     let facts_date = match request.facts_date.as_deref() {
         Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
         _ => None,
     };
+    let modified_since = match request.modified_since.as_deref() {
+        Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
+        _ => None,
+    };
+    let fetch_window = (offset + limit).clamp(limit, 120);
 
-    let mut outcome =
-        run_hybrid_search(&state, &query, limit, facts_date, request.facets.as_ref()).await?;
+    // Preserve SQL pre-filtering for SearchFacets (zero rank-50 truncation).
+    let mut outcome = run_hybrid_search_ext(
+        &state,
+        &query,
+        fetch_window,
+        facts_date,
+        request.facets.as_ref(),
+        request.expand_synonyms,
+    )
+    .await?;
+    if let Some(ms) = modified_since {
+        outcome.hits.retain(|(hit, _)| {
+            hit.version
+                .publication_date
+                .or(hit.version.valid_from)
+                .map(|d| d >= ms)
+                .unwrap_or(false)
+        });
+    }
+    let mut facet_counts = frenchadmin_retrieval::FacetCounts::default();
+    for (hit, _) in &outcome.hits {
+        facet_counts.record(hit.document.corpus.as_str(), &hit.version.raw_metadata);
+    }
     if let Some(ref facets) = request.facets
         && !facets.is_empty()
     {
@@ -710,8 +840,50 @@ async fn search(
                 &hit.chunk.text,
             )
         });
-        outcome.hits.truncate(limit);
     }
+    match request
+        .sort
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("date_desc") => {
+            outcome.hits.sort_by(|(a, _), (b, _)| {
+                let da = a.version.publication_date.or(a.version.valid_from);
+                let db = b.version.publication_date.or(b.version.valid_from);
+                db.cmp(&da)
+            });
+        }
+        Some("authority_tier") => {
+            let tier = |c: &str| match c {
+                "legi" => 0u8,
+                "bofip" => 1,
+                "jade" => 2,
+                _ => 3,
+            };
+            outcome.hits.sort_by(|(a, _), (b, _)| {
+                tier(a.document.corpus.as_str())
+                    .cmp(&tier(b.document.corpus.as_str()))
+                    .then_with(|| b.score.total_cmp(&a.score))
+            });
+        }
+        _ => {}
+    }
+    let total_available = outcome.hits.len();
+    let has_more = offset + limit < total_available;
+    let paged_hits: Vec<SearchHitDto> = outcome
+        .hits
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(h, _)| {
+            let hl =
+                frenchadmin_retrieval::build_highlighted_html_snippet(&h.chunk.text, &query, 240);
+            let mut dto = hit_to_dto(h);
+            dto.highlight_html = Some(hl);
+            dto
+        })
+        .collect();
 
     let supplementary_hits = if request.include_supplementary {
         let corp_filter: Vec<String> = request
@@ -756,6 +928,7 @@ async fn search(
 
     Ok(Json(SearchResponse {
         query,
+        expanded_query: outcome.expanded_query,
         facts_date: facts_date.map(|date| date.to_string()),
         temporal_policy: if facts_date.is_some() {
             "strict"
@@ -764,11 +937,11 @@ async fn search(
         },
         retrieval_mode: outcome.retrieval_mode,
         embedding_space_id: outcome.embedding_space_id,
-        hits: outcome
-            .hits
-            .into_iter()
-            .map(|(hit, _)| hit_to_dto(hit))
-            .collect(),
+        total_available,
+        offset,
+        has_more,
+        facet_counts,
+        hits: paged_hits,
         supplementary_hits,
     }))
 }
@@ -849,6 +1022,7 @@ pub(crate) fn hit_to_dto(hit: SearchHitRecord) -> SearchHitDto {
     SearchHitDto {
         score: hit.score,
         applicability: hit.applicability,
+        highlight_html: None,
         document: document_summary(&hit.document),
         version: version_dto(&hit.version),
         unit: UnitSummary {
