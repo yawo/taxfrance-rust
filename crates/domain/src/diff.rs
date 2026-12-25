@@ -1,5 +1,5 @@
-//! Deterministic line-level LCS text diff for comparing two legal versions
-//! (e.g., *Loi de finances* N-1 vs N). Zero external dependencies.
+//! Deterministic line- and word-level LCS text diff for comparing two legal
+//! versions (e.g., *Loi de finances* N-1 vs N). Zero external dependencies.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,9 +29,24 @@ pub struct DiffStats {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordSpan {
+    pub tag: DiffTag,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordDiffPair {
+    pub old_line: Option<usize>,
+    pub new_line: Option<usize>,
+    pub spans: Vec<WordSpan>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionDiff {
     pub stats: DiffStats,
     pub lines: Vec<DiffLine>,
+    /// Inline word-level diffs for paired Delete/Insert lines (e.g. `30 %` -> `31,4 %`).
+    pub word_changes: Vec<WordDiffPair>,
     /// Compact unified-diff style rendering (` `, `-`, `+`).
     pub unified: String,
 }
@@ -134,6 +149,8 @@ pub fn diff_text(before: &str, after: &str) -> VersionDiff {
         unified.push('\n');
     }
 
+    let word_changes = build_word_changes(&out);
+
     VersionDiff {
         stats: DiffStats {
             equal_lines,
@@ -143,8 +160,121 @@ pub fn diff_text(before: &str, after: &str) -> VersionDiff {
             truncated,
         },
         lines: out,
+        word_changes,
         unified,
     }
+}
+
+/// Compute a deterministic token/word-level diff preserving whitespace runs.
+pub fn diff_words(before: &str, after: &str) -> Vec<WordSpan> {
+    let old_toks = split_word_tokens(before);
+    let new_toks = split_word_tokens(after);
+    if old_toks.len().saturating_mul(new_toks.len()) > MAX_LCS_CELLS {
+        let mut out = Vec::new();
+        if !before.is_empty() {
+            out.push(WordSpan {
+                tag: DiffTag::Delete,
+                text: before.to_owned(),
+            });
+        }
+        if !after.is_empty() {
+            out.push(WordSpan {
+                tag: DiffTag::Insert,
+                text: after.to_owned(),
+            });
+        }
+        return out;
+    }
+    let m = old_toks.len();
+    let n = new_toks.len();
+    let cols = n + 1;
+    let mut dp = vec![0u32; (m + 1) * cols];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * cols + j] = if old_toks[i] == new_toks[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+    let mut raw: Vec<WordSpan> = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < m && j < n {
+        if old_toks[i] == new_toks[j] {
+            push_word_span(&mut raw, DiffTag::Equal, old_toks[i]);
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+            push_word_span(&mut raw, DiffTag::Delete, old_toks[i]);
+            i += 1;
+        } else {
+            push_word_span(&mut raw, DiffTag::Insert, new_toks[j]);
+            j += 1;
+        }
+    }
+    while i < m {
+        push_word_span(&mut raw, DiffTag::Delete, old_toks[i]);
+        i += 1;
+    }
+    while j < n {
+        push_word_span(&mut raw, DiffTag::Insert, new_toks[j]);
+        j += 1;
+    }
+    raw
+}
+
+fn push_word_span(out: &mut Vec<WordSpan>, tag: DiffTag, tok: &str) {
+    if let Some(last) = out.last_mut()
+        && last.tag == tag
+    {
+        last.text.push_str(tok);
+        return;
+    }
+    out.push(WordSpan {
+        tag,
+        text: tok.to_owned(),
+    });
+}
+
+fn split_word_tokens(input: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    let mut in_ws: Option<bool> = None;
+    for (idx, ch) in input.char_indices() {
+        let ws = ch.is_whitespace();
+        match in_ws {
+            None => in_ws = Some(ws),
+            Some(prev) if prev != ws => {
+                tokens.push(&input[start..idx]);
+                start = idx;
+                in_ws = Some(ws);
+            }
+            Some(_) => {}
+        }
+    }
+    if start < input.len() {
+        tokens.push(&input[start..]);
+    }
+    tokens
+}
+
+fn build_word_changes(lines: &[DiffLine]) -> Vec<WordDiffPair> {
+    let mut pairs = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < lines.len() {
+        if lines[i].tag == DiffTag::Delete && lines[i + 1].tag == DiffTag::Insert {
+            pairs.push(WordDiffPair {
+                old_line: lines[i].old_line,
+                new_line: lines[i + 1].new_line,
+                spans: diff_words(&lines[i].text, &lines[i + 1].text),
+            });
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    pairs
 }
 
 fn split_lines(input: &str) -> Vec<&str> {
@@ -257,5 +387,25 @@ mod tests {
         let ins = diff_text("", "ligne 1\nligne 2");
         assert_eq!(ins.stats.inserted_lines, 2);
         assert_eq!(ins.stats.deleted_lines, 0);
+    }
+
+    #[test]
+    fn computes_inline_word_level_changes() {
+        let d = diff_text(
+            "Le taux du PFU est fixé à 30 %.",
+            "Le taux du PFU est fixé à 31,4 %.",
+        );
+        assert_eq!(d.word_changes.len(), 1);
+        let spans = &d.word_changes[0].spans;
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.tag == DiffTag::Delete && s.text.contains("30"))
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.tag == DiffTag::Insert && s.text.contains("31,4"))
+        );
     }
 }

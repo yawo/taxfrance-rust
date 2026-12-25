@@ -167,6 +167,10 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/documents/{corpus}/{source_id}/backlinks",
             get(routes_practitioner::document_backlinks),
         )
+        .route(
+            "/api/v1/documents/{corpus}/{source_id}/citations",
+            get(routes_practitioner::document_citations),
+        )
         .route("/api/v1/lookup", get(routes_practitioner::lookup))
         .route(
             "/api/v1/export",

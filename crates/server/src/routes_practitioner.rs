@@ -159,6 +159,52 @@ pub async fn document_backlinks(
     })))
 }
 
+/// Extract external citations (BOFiP, CE/CAA/TA, Rescrits, Lois/Décrets, EU directives)
+/// from a document's text units and attach official clickable reference URLs.
+pub async fn document_citations(
+    State(state): State<AppState>,
+    Path((corpus_s, source_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let corpus: Corpus = corpus_s.parse().map_err(|_| {
+        ApiError::bad_request("INVALID_CORPUS", format!("unknown corpus {corpus_s:?}"))
+    })?;
+    let view = state
+        .store
+        .get_document(corpus, source_id.clone())
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "NOT_FOUND", "document not found"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut citations = Vec::new();
+    for u in &view.units {
+        let mentions =
+            frenchadmin_crossref::extract_mentions(&u.unit.display_text, None, None, &[], false);
+        for m in mentions {
+            if let frenchadmin_crossref::ParsedExpression::External {
+                external_kind,
+                identifier,
+            } = m.expression
+            {
+                let key = format!("{external_kind:?}:{identifier}");
+                if !seen.insert(key) {
+                    continue;
+                }
+                let url = frenchadmin_crossref::external_official_url(external_kind, &identifier);
+                citations.push(json!({
+                    "kind": external_kind,
+                    "identifier": identifier,
+                    "official_url": url,
+                }));
+            }
+        }
+    }
+    Ok(Json(json!({
+        "corpus": corpus_s,
+        "source_id": source_id,
+        "count": citations.len(),
+        "citations": citations,
+    })))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LookupQuery {
     pub q: String,

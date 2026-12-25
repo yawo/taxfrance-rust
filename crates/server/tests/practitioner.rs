@@ -600,3 +600,71 @@ async fn search_facets_prefilter_in_sql_without_rank50_truncation() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["document"]["source_id"], "CETATEXT000099990001");
 }
+
+#[tokio::test]
+async fn document_citations_endpoint_returns_official_urls() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("cits.sqlite3")).unwrap();
+    store.migrate().unwrap();
+
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ARTICLE><META><META_COMMUN><ID>LEGIARTI000000000777</ID><NATURE>Article</NATURE><ORIGINE>LEGI</ORIGINE><URL>x/777.xml</URL></META_COMMUN>
+<META_SPEC><META_ARTICLE><NUM>777</NUM><ETAT>VIGUEUR</ETAT><DATE_DEBUT>2024-01-01</DATE_DEBUT><DATE_FIN>2999-01-01</DATE_FIN></META_ARTICLE></META_SPEC></META>
+<BLOC_TEXTUEL><CONTENU><p>Voir BOI-IS-BASE-10-10, la directive 2006/112/CE et la loi n° 2024-1234.</p></CONTENU></BLOC_TEXTUEL></ARTICLE>"#.as_bytes();
+    let dig = Sha256Digest::of_bytes(xml);
+    let art = SourceArtifact {
+        artifact_id: frenchadmin_domain::ArtifactId::from_digest(dig),
+        corpus: Corpus::Legi,
+        source_key: "777.xml".to_owned(),
+        source_url: "https://example.invalid/777.xml".to_owned(),
+        source_digest: None,
+        sha256: dig,
+        byte_length: xml.len() as u64,
+        retrieved_at: Utc::now(),
+        source_published_at: None,
+        license_id: "etalab-2.0".to_owned(),
+        local_path: "fixtures/777.xml".to_owned(),
+    };
+    let rep = parse_member(
+        Corpus::Legi,
+        xml,
+        "777.xml",
+        &art,
+        Utc::now(),
+        &ChunkSpec::default(),
+        &ParseLimits::default(),
+    )
+    .unwrap();
+    store.put_source(&art).unwrap();
+    for doc in &rep.documents {
+        store.put_parsed_document(doc).unwrap();
+    }
+
+    let app = router(AppState::new(store));
+    let (st, res) = send_json(
+        app,
+        Request::builder()
+            .uri("/api/v1/documents/legi/LEGIARTI000000000777/citations")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cits = res["citations"].as_array().unwrap();
+    assert!(cits.len() >= 3, "citations={cits:?}");
+    assert!(cits.iter().any(|c| {
+        c["official_url"]
+            .as_str()
+            .is_some_and(|u| u.contains("bofip.impots.gouv.fr"))
+    }));
+    assert!(cits.iter().any(|c| {
+        c["official_url"]
+            .as_str()
+            .is_some_and(|u| u.contains("eur-lex.europa.eu"))
+    }));
+    assert!(cits.iter().any(|c| {
+        c["official_url"]
+            .as_str()
+            .is_some_and(|u| u.contains("legifrance.gouv.fr"))
+    }));
+}

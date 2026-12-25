@@ -982,8 +982,10 @@
                 </div>
               </details>
               <div class="row" style="margin-top:.75rem;flex-wrap:wrap;gap:.45rem">
+                ${data.versions.length > 1 ? `<select id="rd-diff-from" aria-label="Version source">${data.versions.map((v, idx) => `<option value="${esc(v.version_key)}" ${idx === Math.max(0, data.versions.length - 2) ? 'selected' : ''}>${esc(v.valid_from || v.version_key)}</option>`).join('')}</select><span>→</span><select id="rd-diff-to" aria-label="Version cible">${data.versions.map((v, idx) => `<option value="${esc(v.version_key)}" ${idx === data.versions.length - 1 ? 'selected' : ''}>${esc(v.valid_from || v.version_key)}</option>`).join('')}</select>` : ''}
                 <button type="button" class="secondary" id="btn-rd-diff">Diff des versions</button>
                 <button type="button" class="secondary" id="btn-rd-backlinks">Qui cite cet article ?</button>
+                <button type="button" class="secondary" id="btn-rd-citations">Liens officiels extraits</button>
                 <button type="button" class="secondary" id="btn-rd-notes">Notes privées cabinet</button>
               </div>
               <div id="rd-extra" style="margin-top:.65rem"></div>
@@ -995,8 +997,22 @@
           const extra = document.getElementById('rd-extra');
           document.getElementById('btn-rd-diff')?.addEventListener('click', async () => {
             try {
-              const d = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/diff`);
-              extra.innerHTML = `<div class="card"><strong>Diff ${esc(d.from_version.version_key)} → ${esc(d.to_version.version_key)}</strong> (+${d.diff.stats.inserted_lines} / -${d.diff.stats.deleted_lines})<pre style="margin-top:.45rem">${esc(d.diff.unified)}</pre></div>`;
+              const fromV = document.getElementById('rd-diff-from')?.value || '';
+              const toV = document.getElementById('rd-diff-to')?.value || '';
+              const qs = fromV && toV ? `?from=${encodeURIComponent(fromV)}&to=${encodeURIComponent(toV)}` : '';
+              const d = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/diff${qs}`);
+              const wordHtml = (d.diff.word_changes || []).length
+                ? `<div style="margin:.55rem 0">${d.diff.word_changes.map((wc) => `<div style="border-left:2px solid var(--border);padding:.3rem .6rem;margin:.35rem 0;font-family:Georgia,serif">${wc.spans.map((sp) => sp.tag === 'delete' ? `<del style="background:#ffe6e6;color:#900;text-decoration:line-through">${esc(sp.text)}</del>` : sp.tag === 'insert' ? `<ins style="background:#e6f9ea;color:#063;text-decoration:none">${esc(sp.text)}</ins>` : esc(sp.text)).join('')}</div>`).join('')}</div>`
+                : '';
+              extra.innerHTML = `<div class="card"><strong>Diff ${esc(d.from_version.version_key)} → ${esc(d.to_version.version_key)}</strong> (+${d.diff.stats.inserted_lines} / -${d.diff.stats.deleted_lines})${wordHtml}<details style="margin-top:.45rem" ${wordHtml ? '' : 'open'}><summary>Diff unifié</summary><pre style="margin-top:.45rem">${esc(d.diff.unified)}</pre></details></div>`;
+            } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+          });
+          document.getElementById('btn-rd-citations')?.addEventListener('click', async () => {
+            try {
+              const cits = await api(`/api/v1/documents/${encodeURIComponent(curCorpus)}/${encodeURIComponent(curId)}/citations`);
+              extra.innerHTML = cits.citations.length
+                ? `<div class="card"><strong>Références externes détectées (${cits.count})</strong><ul>${cits.citations.map((ci) => `<li><span class="badge">${esc(ci.kind)}</span> <strong>${esc(ci.identifier)}</strong>${ci.official_url ? ` — <a href="${esc(ci.official_url)}" target="_blank" rel="noopener">Source officielle ↗</a>` : ''}</li>`).join('')}</ul></div>`
+                : `<div class="alert warn">Aucune référence externe (BOFiP, CE/CAA, rescrit, loi, directive UE) détectée dans cet article.</div>`;
             } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
           });
           document.getElementById('btn-rd-backlinks')?.addEventListener('click', async () => {
