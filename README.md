@@ -2,7 +2,7 @@
 
 Local-first, provenance-preserving GraphRAG runtime for French tax law across **LEGI** (legislation), **JADE** (administrative jurisprudence), and **BOFiP-Impôts** (tax doctrine), rewritten in Rust (MSRV **1.94.0**, edition **2024**) with dual storage profiles: **SQLite + FTS5** (`dev`) and **PostgreSQL 18 + pgvector** (`prod`).
 
-> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **181 passing tests across 34 suites**, live PostgreSQL 18.4 + pgvector 0.8.2 conformance & backup/restore drill, live BGE-M3 ONNX INT8 embedding, and real 3-corpus DILA/DGFiP delta pilot). See [CUTOVER_PLAN.md](CUTOVER_PLAN.md) for the few remaining human/data/disk-gated items before retiring the parallel Python app.
+> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **schema v6**, live PostgreSQL 18.4 + pgvector 0.8.2 conformance & backup/restore drill, live BGE-M3 ONNX INT8 & Vertex AI `gemini-embedding-001` embeddings, and real 3-corpus DILA/DGFiP delta pilot). **Deployed & populated on GCP** (`frenchadmin-api-00005-kzc` / `:8bcd93e`, Cloud Run IAP Google Auth, **4,154** docs / **7,385** chunks / **7,385** active Vertex AI vectors). See [GCP.md](GCP.md) and [CUTOVER_PLAN.md](CUTOVER_PLAN.md).
 
 ---
 
@@ -100,10 +100,10 @@ flowchart LR
 | `frenchadmin-embed-onnx` | `crates/embed-onnx` | Local-only BGE-M3 ONNX Runtime embedder (`ort = 2.0.0-rc.15`, `tokenizers = 0.23.2`), SHA-256 verification at load, 1024-dim dense + top-256 sparse weights, zero network calls. |
 | `frenchadmin-subset` | `crates/subset` | Deterministic seed-manifest builder (`frenchadmin.subset/v1`), BFS transitive closure with `closure_cuts`, hash-ranked distractors, strict verifier & diff tool. |
 | `frenchadmin-parity` | `crates/parity` | Python ↔ Rust differential capture comparator, narrow versioned `expected-changes.toml` register, promotion gate checking reviewer signatures. |
-| `frenchadmin-store-sqlite` | `crates/store-sqlite` | SQLite dev adapter (schema **v4**): canonical tables, FTS5 (`unicode61 remove_diacritics 2`), `chunk_vector` / `chunk_sparse_term`, recursive CTE graph, append-only `review_event` triggers, online backup/restore, batched `crossref_index`. |
-| `frenchadmin-store-postgres` | `crates/store-postgres` | PostgreSQL prod adapter on **`tokio-postgres 0.7.19`** (avoids `sqlx 0.9.1` ↔ `rusqlite 0.44` `libsqlite3-sys` workspace conflict): native `uuid`/`date`/`jsonb`, French `to_tsvector('french', ...)` + GIN, `vector(1024)` + HNSW `vector_cosine_ops`, `chunk_sparse_term`, recursive CTE graph, append-only trigger. |
-| `frenchadmin-pipeline` | `crates/pipeline` | Content-addressed ingest DAG, node lease/resume, staging generations, per-member quarantine. |
-| `frenchadmin-server` | `crates/server` | Axum HTTP `/api/v1` server, shared `AppStore` enum (`Sqlite` / `Postgres`), hybrid RRF search, optional RBAC (`reader`/`reviewer`/`admin`), Prometheus `/metrics`, zero-CDN 8-tab embedded UI, stdio MCP server. |
+| `frenchadmin-store-sqlite` | `crates/store-sqlite` | SQLite dev adapter (schema **v6**): canonical tables, FTS5 (`unicode61 remove_diacritics 2`), `chunk_vector` / `chunk_sparse_term`, recursive CTE graph, append-only `review_event` triggers, dossiers/notes/watchlists, online backup/restore, batched `crossref_index`. |
+| `frenchadmin-store-postgres` | `crates/store-postgres` | PostgreSQL prod adapter (schema **v6**) on **`tokio-postgres 0.7.19`** (avoids `sqlx 0.9.1` ↔ `rusqlite 0.44` `libsqlite3-sys` workspace conflict): native `uuid`/`date`/`jsonb`, French `to_tsvector('french', ...)` + GIN, `vector(1024)` + HNSW `vector_cosine_ops`, `chunk_sparse_term`, recursive CTE graph, append-only trigger. |
+| `frenchadmin-pipeline` | `crates/pipeline` | Content-addressed ingest DAG, node lease/resume, staging generations, per-member quarantine, allowlisted `fetch`. |
+| `frenchadmin-server` | `crates/server` | Axum HTTP `/api/v1` server, shared `AppStore` enum (`Sqlite` / `Postgres`), hybrid RRF search, Cloud Run IAP `ES256` JWT auth (`iap.rs`), opt-in Vertex AI `gemini-embedding-001` embedder (`vertex_embed.rs`), RBAC (`reader`/`reviewer`/`admin`), practitioner/dossier routes, Prometheus `/metrics`, zero-CDN 8-tab embedded UI, stdio MCP server. |
 | `frenchadmin-cli` | `crates/cli` | Unified `frenchadmin` binary exposing all runtime, ingest, embedding, graph, subset, parity, evaluation, and MCP commands. |
 
 ---
@@ -258,7 +258,7 @@ cd /home/yawo/code/taxfrance-rust
 BIN=./target/release/frenchadmin
 MODEL_DIR="$HOME/.cache/huggingface/hub/models--gpahal--bge-m3-onnx-int8/snapshots/2b34e84df040034d4b9eabb62383a87c18955822"
 
-# 1. Initialize SQLite schema v4 and artifact directory
+# 1. Initialize SQLite schema v6 and artifact directory
 $BIN init
 
 # 2. Ingest authentic LEGI & JADE XML fixtures
@@ -335,7 +335,7 @@ export FRENCHADMIN_CONFIG=/etc/frenchadmin/prod.toml
 BIN=./target/release/frenchadmin
 MODEL_DIR=/opt/models/bge-m3-onnx-int8
 
-# Create extensions (pgvector) & migrate schema v4
+# Create extensions (pgvector) & migrate schema v6
 $BIN init
 
 # Ingest archives with mandatory SHA-256 checksums
@@ -475,6 +475,17 @@ frenchadmin graph --seeds LEGIARTI000006420299 --depth 2 --facts-date 2025-06-01
 - **Verified INT8 cross-runtime finding**: Python `tokenizers` vs Rust `tokenizers` have **100% exact token-ID match**. Dense cosine between Rust `ort 2.0.0-rc.15` and Python `onnxruntime 1.26.0` measures **`0.9846`** (Python `opt=ALL` vs `opt=DISABLE` alone produces `0.9862` due to dynamic INT8 quantization fusion). This is why `embedding_space` strictly pins `runtime`, `runtime_version`, `model_sha256`, and `tokenizer_sha256`. Supply FP32/FP16 ONNX weights only if `< 1e-4` cross-runtime cosine parity is required.
 - **Resumability**: `frenchadmin embed` selects only unembedded chunks for `space_id`, writes dense + sparse inside batch transactions, and only transitions `state` to `active` when `--activate` is passed and zero unembedded chunks remain (retiring the previous active space atomically).
 
+### Opt-In Google Cloud Vertex AI (`crates/server/src/vertex_embed.rs`)
+
+For fast cloud deployments without CPU ONNX bottlenecks, opt in explicitly with `--embed-provider vertex` (or `FRENCHADMIN_EMBED_PROVIDER=vertex`); local BGE-M3 ONNX remains the default whenever unset or `onnx`:
+
+- Uses Vertex AI **`gemini-embedding-001`** (`outputDimensionality: 1024`, L2-normalized to match `pgvector vector(1024)`), sending `task_type: "RETRIEVAL_DOCUMENT"` for corpus chunks and `task_type: "RETRIEVAL_QUERY"` for search queries.
+- Authenticates via the Cloud Run metadata server IAM token (cached in memory, `roles/aiplatform.user`, zero API keys; `0600` temp header file deleted on drop, JSON sent via stdin).
+- Uses an isolated space (`vertex-gemini-embedding-001-1024`, `runtime: "vertex-ai"`, `sparse: []` — empty sparse queries are skipped while PostgreSQL French GIN handles lexical retrieval in RRF).
+- Retries transient `429`/`5xx` with exponential backoff and adaptively splits batches on HTTP `400` token-limit errors.
+- **Measured speedup on 7,385 chunks:** **`479s` (`7m59s`)** on a `1 vCPU / 1 GiB` Cloud Run Job (vs. ~3.5 hours estimated on `4 vCPU` CPU `batch=1` BGE-M3 ONNX).
+- **Privacy note:** public corpus chunks (LEGI/JADE/BOFiP) are open data; when enabled on `serve`, search query text is sent over HTTPS to `https://<location>-aiplatform.googleapis.com` inside your own GCP project under enterprise IAM terms (never the consumer Gemini API).
+
 ### Hybrid Retrieval Pipeline (`POST /api/v1/search` & `/api/v1/search/debug`)
 
 1. **Query normalization & tax acronym expansion** (`crates/retrieval/src/query.rs`): expands whole-word French tax acronyms (CGI, LPF, CIBS, IR, IS, TVA, IFI, TFPB, TFNB, CFE, CVAE, BIC, BNC, BA, PFU, CSG, CRDS, CIR, BOFiP) while preserving original tokens.
@@ -513,14 +524,17 @@ Exits `0` only if `precision >= 0.99`, one-sided 95% Wilson LCB `>= 0.97`, and 1
 | Method & Path | Role | Description |
 |---|---|---|
 | `GET /` | public / `reader` | Embedded zero-CDN, keyboard-accessible 8-tab local UI (Search, Debug, Evidence-Pack Chat, Graph, Reader, Review Queue, Decisions, Corpus & Metrics). |
-| `GET /healthz`, `GET /readyz` | public / `reader` | Liveness/readiness including backend name, schema version, integrity, fingerprint. |
-| `GET /api/v1/corpora` | `reader` | Per-corpus document/version/unit/chunk/artifact counts. |
+| `GET /healthz`, `GET /readyz` | public / `reader` | Liveness/readiness including backend name, schema version, integrity, fingerprint. *(Note: Cloud Run GFE intercepts `/healthz` with `404` on `*.run.app`; use `/readyz` or `/api/v1/auth/me`.)* |
+| `GET /api/v1/auth/me` | `reader` | Returns authenticated identity (`authenticated`, `role`, `email`, `method`: `iap` / `bearer` / `local`, `backend`). |
+| `GET /api/v1/corpora`, `GET /api/v1/health/corpus` | `reader` | Per-corpus counts, freshness, and corpus health report. |
 | `POST /api/v1/search` | `reader` | Hybrid RRF or lexical search with `facts_date`, `retrieval_mode`, `embedding_space_id`, and exact byte citations. |
 | `POST /api/v1/search/debug` | `reader` | Full `ScoreBreakdown` (lexical/dense/sparse ranks & scores, `fused_rrf`), `normalized_query`, `authority`, `warnings`, `query_retained: false`. |
 | `POST /api/v1/chat` | `reader` | Local evidence-pack response + 6-condition sufficiency checklist + refusal codes. |
 | `GET /api/v1/graph/neighborhood` | `reader` | Recursive CTE expansion (`entity_ids`, `max_depth` 1–4, `max_rows` 1–500, `relation_types`, `evidence_kind`, `facts_date`). |
-| `GET /api/v1/documents/{corpus}/{source_id}` | `reader` | Full canonical document, versions, units, chunks, provenance, optional `facts_date` temporal selection. |
-| `GET /api/v1/documents/{corpus}/{source_id}/versions` | `reader` | Version timeline. |
+| `GET /api/v1/documents/{corpus}/{source_id}` (+ `/versions`, `/diff`, `/backlinks`, `/citations`, `/bundle`) | `reader` | Full canonical document, timeline, diffs, backlinks, citations, bundle, optional `facts_date` temporal selection. |
+| `GET /api/v1/lookup`, `POST /api/v1/audit-citations`, `POST /api/v1/audit-opposability`, `POST /api/v1/export` | `reader` | Citation lookup, ephemeral draft/opposability audit (never persisted), and evidence-pack export. |
+| `GET/POST/DELETE /api/v1/watchlists*`, `GET/POST /api/v1/calculators*`, `GET /api/v1/calendar*`, `POST /api/v1/procedure/ics`, `GET/POST /api/v1/templates*`, `GET /api/v1/ext-corpora*` | `reader` (`reviewer` for watchlist writes) | Veille fiscale watchlists/Atom feed, CGI calculators, fiscal calendar/ICS, legal templates, and supplementary open-data corpora. |
+| `GET/POST/PUT/DELETE /api/v1/dossiers*`, `/api/v1/notes*` | `reviewer` | Private client dossiers and cabinet notes (restricted to `Reviewer+` for all HTTP methods). |
 | `GET /api/v1/reviews` | `reader` | List human review queue items (`state`, `limit`). |
 | `POST /api/v1/reviews/{item_id}` | `reviewer` | Append immutable `review_event` (supports `Idempotency-Key` header). |
 | `GET /api/v1/decisions/{id}` | `reader` | Inspect stored `public_ingest` decision record. |
@@ -547,17 +561,19 @@ Left unmodified so the Python app continues to run in parallel. See [FRONTEND_DE
 
 | Command | Purpose |
 |---|---|
-| `frenchadmin init` | Create/migrate schema v4 (SQLite or PostgreSQL) and artifact directory. |
+| `frenchadmin init` | Create/migrate schema v6 (SQLite or PostgreSQL) and artifact directory. |
 | `frenchadmin db migrate \| check \| backup \| restore` | Schema management, health checks, and verified online SQLite backup/restore. |
 | `frenchadmin config validate \| show` | Validate TOML config or print effective redacted config (TOML/JSON). |
+| `frenchadmin fetch <source> --url <URL> --filename <NAME> [--out <DIR>] [--sha256 <HEX>]` | Download official Open Licence 2.0 delta archives from allowlisted HTTPS domains with SHA-256 verification. |
 | `frenchadmin ingest --corpus <legi\|jade\|bofip> (--file \| --archive) ...` | Ingest single file or bounded archive with SHA-256/MD5 provenance and quarantine. |
+| `frenchadmin sync --corpus <CORPUS> --archive <FILE> [--model-dir <DIR>] [--run-watch]` | Incremental pipeline: `ingest` → `crossref-index` → optional `embed` → watch diff. |
 | `frenchadmin crossref --text "<TEXT>"` | Run the French legal lexer/AST on an ad-hoc text string. |
 | `frenchadmin crossref-index` | Build LEGI catalog, emit official DILA/BOFiP edges, resolve prose mentions (A–E), enqueue ambiguous review items. |
 | `frenchadmin graph --seeds <IDS> --depth <1..4> [--facts-date YYYY-MM-DD]` | Traverse relation graph neighborhoods. |
 | `frenchadmin models verify --model <FILE> --tokenizer <FILE> [...]` | Offline SHA-256 verification of local ONNX model assets. |
-| `frenchadmin embed [--model-dir <DIR>] [--batch-size N] [--max-chunks N] [--activate] [--json]` | Resumable local dense + sparse embedding into an isolated `embedding_space`. |
+| `frenchadmin embed [--embed-provider <onnx\|vertex>] [--model-dir <DIR>] [--vertex-project <ID>] [--space-id <ID>] [--batch-size N] [--max-chunks N] [--activate] [--json]` | Resumable dense (and ONNX sparse) embedding into an isolated `embedding_space`. |
 | `frenchadmin search "<QUERY>" [--limit N] [--facts-date YYYY-MM-DD] [--json]` | Search the local index. |
-| `frenchadmin serve [--addr HOST:PORT] [--allow-remote] [--model-dir <DIR>] [--space-id ID]` | Start HTTP `/api/v1` API, embedded UI, and Prometheus `/metrics`. |
+| `frenchadmin serve [--addr HOST:PORT] [--allow-remote] [--embed-provider <onnx\|vertex>] [--model-dir <DIR>] [--vertex-project <ID>] [--space-id ID]` | Start HTTP `/api/v1` API, IAP/Bearer auth, embedded UI, and Prometheus `/metrics`. |
 | `frenchadmin mcp` | Run local stdio MCP JSON-RPC 2.0 server. |
 | `frenchadmin subset build \| verify \| diff` | Build, strictly verify, or diff deterministic corpus subsets. |
 | `frenchadmin eval capture \| parity \| decider` | Capture Rust parity output, diff Python vs Rust captures, or evaluate decider JSONL labels against v1 floors. |
@@ -601,7 +617,7 @@ All 11 narrow intentional differences in [parity/expected-changes.toml](parity/e
 
 ### GitHub Actions CI
 
-[rust-ci.yml](../.github/workflows/rust-ci.yml) runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, workspace tests, live `pgvector/pgvector:pg17` conformance test, and CLI build on every PR/push touching `rust/`.
+[rust-ci.yml](.github/workflows/rust-ci.yml) runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, workspace tests, live `pgvector/pgvector:pg17` conformance test, and CLI build on every PR/push.
 
 ---
 
@@ -655,7 +671,7 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 
 ### How to Access the API
 
-Every route (including `GET /` and `GET /readyz`) requires an `Authorization: Bearer <token>` header. Retrieve role-scoped tokens from Secret Manager on demand (never commit or paste plaintext tokens into logs):
+On Cloud Run, **Identity-Aware Proxy (IAP)** gates the edge (`allUsers` invoker removed; unauthenticated requests receive `302` to Google OAuth). Inside `frenchadmin`, requests are authenticated via verified `x-goog-iap-jwt-assertion` (`ES256`) **or** `Authorization: Bearer <token>` (Bearer takes precedence when present, for local/direct API coexistence). Retrieve role-scoped Bearer tokens from Secret Manager on demand (never commit or paste plaintext tokens into logs):
 
 ```bash
 export FA_URL="https://frenchadmin-api-349772428000.us-west1.run.app"
@@ -677,7 +693,7 @@ Quick `curl` verification commands:
 # Readiness & schema check (use /readyz — Google Front End intercepts /healthz on *.run.app with 404)
 curl -sS -H "Authorization: Bearer $ADMIN_TOKEN" "$FA_URL/readyz" | jq
 
-# Search (currently returns lexical_fts until a corpus is ingested & embedded with --activate)
+# Search (live hybrid_rrf using active Vertex AI space vertex-gemini-embedding-001-1024)
 curl -sS -X POST "$FA_URL/api/v1/search" \
   -H "Authorization: Bearer $READER_TOKEN" \
   -H "Content-Type: application/json" \
@@ -764,6 +780,10 @@ gcloud run services update-traffic frenchadmin-api \
 - `ort_sys 2.0.0-rc.15` requires `GLIBC_2.39` and `GLIBCXX_3.4.31`; [Dockerfile](Dockerfile) uses `rust:1.94-trixie` → `debian:trixie-slim` (Bookworm failed at link time).
 - Cloud Run does not support TCP `livenessProbe`; [deploy/service.yaml](deploy/service.yaml) uses TCP `startupProbe` on `8080`.
 - Cloud Run sidecar probes hit the container interface rather than `127.0.0.1`; `cloud-sql-proxy` stays bound to `127.0.0.1:5432` for PostgreSQL while exposing `--health-check --http-address=0.0.0.0 --http-port=9090` (`httpGet /readiness`).
+- Direct Cloud Run IAP uses **`ES256`** JWTs (`iss: https://cloud.google.com/iap`, `aud: /projects/<NUM>/locations/<REGION>/services/<SERVICE>`) and `gcloud --update-env-vars` must use the **`^;^`** delimiter (never `,` or `@`) so comma-separated email lists stay intact.
+- Google Front End reserves paths ending in `/healthz` on `*.run.app` (`404`); the UI calls `/api/v1/auth/me` and ops checks use `/readyz`.
+- For routine Cloud Run image rollouts, prefer `gcloud run services update --image=...` so live IAP annotations and `FRENCHADMIN_IAP_*` env vars are preserved.
+- Local CPU `BgeM3OnnxEmbedder` runs `batch=1` sequentially (`~0.58 chunks/s`, ~3.5h for 7,385 chunks on `4 vCPU`); opt-in Vertex AI `gemini-embedding-001` (`vertex-gemini-embedding-001-1024`) embedded all `7,385` chunks in **`479s`** on `1 vCPU / 1 GiB`.
 - [scripts/docker-entrypoint.sh](scripts/docker-entrypoint.sh) renders a transient `0600 /tmp/prod.toml` from `FRENCHADMIN_POSTGRES_URL` (no secrets baked into images or Git) and passes `--addr "0.0.0.0:${PORT:-8080}"`.
 
 ---

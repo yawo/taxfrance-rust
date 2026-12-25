@@ -24,13 +24,13 @@ Observed locally via `gcloud` (`596.0.2`) and binary inspection on `2026-12-25`:
 | Local BGE-M3 ONNX model | Not currently cached in `$HOME/.cache/huggingface` on this machine (~560 MB when fetched: `model_quantized.onnx` + `tokenizer.json`) |
 | Local Docker | `28.2.2` available |
 | Local disk | `/dev/sdb6` at `87%` (`24 GB` free) — prefer **Cloud Build** for container builds |
-| Repo deploy files | None yet inside `rust/` (no `Dockerfile`, `.dockerignore`, or `cloudbuild.yaml`). Parent `../cloudbuild.yaml` targets the legacy Python/Airflow `mediatech` stack — leave untouched. |
+| Repo deploy files | Initially none; now self-contained in this standalone repo (`Dockerfile`, `.dockerignore`, `cloudbuild.yaml`, `scripts/docker-entrypoint.sh`, `deploy/*`). |
 
 ---
 
 ## 2. Codebase Findings That Shape the GCP Deployment
 
-Every point below was verified directly against the current `rust/` source:
+Every point below was verified directly against the current repository source:
 
 1. **PostgreSQL driver (`crates/store-postgres/src/lib.rs`)**:
    - Uses `tokio_postgres::connect(database_url, NoTls)` with a single `Arc<Client>` (no TLS, no connection pool, no automatic reconnect on DB maintenance restart).
@@ -104,34 +104,30 @@ flowchart LR
 
 ---
 
-## 4. Target Files to Add in `rust/`
+## 4. Implemented Deployment & Integration Files
 
-When approved to proceed, we will create only minimal, self-contained deployment files inside `rust/` (leaving parent repo files untouched):
+All deployment files live directly in this standalone repo (`yawo/taxfrance-rust`):
 
-1. `rust/.dockerignore` — excludes `target/`, `state/`, `fixtures/bge-m3-*`, `.git/`, `*.sqlite3*`, `*.tar.gz`.
-2. `rust/Dockerfile` — multi-stage build:
-   - Builder: `rust:1.94-bookworm` compiling `cargo build --release -p frenchadmin-cli`.
-   - Runtime: `debian:bookworm-slim` installing only `ca-certificates`, `curl`, `libstdc++6`, `libgcc-s1`, non-root user `frenchadmin` (UID `10001`), copies `/usr/local/bin/frenchadmin` + `scripts/docker-entrypoint.sh`, `EXPOSE 8080`.
-3. `rust/scripts/docker-entrypoint.sh` —
-   - Reads `FRENCHADMIN_POSTGRES_URL` (required in `prod`), `PORT` (default `8080`), `FRENCHADMIN_ARTIFACT_DIR` (default `/var/lib/frenchadmin/artifacts`), `FRENCHADMIN_ALLOW_PARTIAL` (default `false`), `FRENCHADMIN_MODEL_DIR` (optional).
-   - Writes `0600 /tmp/prod.toml` with `umask 077` (never printed to stdout/stderr, `trap` cleans up on exit for oneshot jobs).
-   - Supports modes: `serve` (default), `init`, `migrate`, `doctor`, `status`, `ingest`, `crossref-index`, `embed`, `sync`, `fetch`, or raw `frenchadmin` subcommands.
-   - For `serve`, invokes:
-     `exec frenchadmin --config /tmp/prod.toml serve --addr "0.0.0.0:${PORT:-8080}" --allow-remote [--model-dir "$FRENCHADMIN_MODEL_DIR"]`
-4. `rust/cloudbuild.yaml` — builds via Cloud Build (`E2_HIGHCPU_8`), pushes immutable `:$COMMIT_SHA` and `:latest` tags to Artifact Registry (never builds on your local 24 GB-free disk).
-5. `rust/scripts/deploy_gcp.sh` — idempotent `gcloud` deployment script parameterised by `PROJECT_ID`, `REGION`, `INSTANCE_NAME`, `BUCKET_NAME`, `ENABLE_HYBRID` (no hardcoded secrets).
-
-*(For Option B instead of Cloud Run, swap items 4–5 for `rust/deploy/docker-compose.gcp.yml` + `rust/deploy/Caddyfile` + VM bootstrap script.)*
+1. [.dockerignore](.dockerignore) — excludes `target/`, `state/`, `fixtures/bge-m3-*`, `.git/`, `*.sqlite3*`, `*.tar.gz`.
+2. [Dockerfile](Dockerfile) — multi-stage build (`rust:1.94-trixie` → `debian:trixie-slim`, required by `ort_sys 2.0.0-rc.15` for `GLIBC_2.39` / `GLIBCXX_3.4.31`), installing only `ca-certificates`, `curl`, `libstdc++6`, `libgcc-s1`, non-root user `frenchadmin` (UID `10001`), `EXPOSE 8080`.
+3. [scripts/docker-entrypoint.sh](scripts/docker-entrypoint.sh) — writes transient `0600 /tmp/prod.toml` (`umask 077`, cleaned up by `EXIT` trap for oneshot commands) from `FRENCHADMIN_POSTGRES_URL`, handles `serve` (supporting `FRENCHADMIN_EMBED_PROVIDER=onnx|vertex`) and all CLI subcommands.
+4. [cloudbuild.yaml](cloudbuild.yaml) — builds on the Cloud Build `global` pool (`E2_HIGHCPU_8`), pushing `:$_TAG` and `:latest` to Artifact Registry.
+5. [deploy/service.yaml](deploy/service.yaml) — base Cloud Run service template (`2 vCPU / 4 GiB`, Cloud SQL Auth Proxy v2 sidecar, TCP `startupProbe` on `8080`, read-only `/models` GCS FUSE mount).
+6. [deploy/init-job.yaml](deploy/init-job.yaml) — schema **v6** + `pgvector` migration job (`frenchadmin-init`).
+7. [deploy/ingest-job.yaml](deploy/ingest-job.yaml) — reusable LEGI/JADE/BOFiP `fetch` → `ingest --sha256 --allow-partial` → `crossref-index` → `status --json` job (`frenchadmin-ingest`).
+8. [deploy/embed-job.yaml](deploy/embed-job.yaml) — resumable Vertex AI `gemini-embedding-001` embedding job (`frenchadmin-embed`, `1 vCPU / 1 GiB`).
+9. [deploy/enable_iap.sh](deploy/enable_iap.sh) — enables `iap.googleapis.com` + `--iap`, writes `FRENCHADMIN_IAP_{AUDIENCE,ADMINS,REVIEWERS,READERS}` using `^;^`, removes `allUsers`, grants `roles/iap.httpsResourceAccessor`.
+10. [crates/server/src/iap.rs](crates/server/src/iap.rs) & [crates/server/src/vertex_embed.rs](crates/server/src/vertex_embed.rs) — verified `ES256` Cloud Run IAP JWT verifier and opt-in Vertex AI `gemini-embedding-001` (`1024`-dim) embedder.
 
 ---
 
 ## 5. Step-by-Step Execution Plan (Option A — Cloud Run + Cloud SQL)
 
 ### Phase 0 — Confirm Decisions & Pre-Flight Hardening
-- Confirm the 5 decisions in [Section 11](#11-decisions-required-before-provisioning).
-- Decide whether to apply 2 tiny code improvements before building:
-  1. `rust/crates/store-postgres/src/lib.rs`: optional connection retry/reconnect helper for Cloud SQL maintenance restarts (otherwise Cloud Run restarts the container on connection drop).
-  2. `rust/crates/server/src/lib.rs`: keep `require_auth` strict (default, using TCP probes) **or** optionally exempt `GET /` (static UI shell) if direct browser access without IAP is required.
+- Decisions recorded in [Section 11](#11-decisions-confirmed).
+- Code notes:
+  1. `crates/store-postgres/src/lib.rs`: optional connection retry/reconnect helper for Cloud SQL maintenance restarts (otherwise Cloud Run restarts the container on connection drop).
+  2. `crates/server/src/lib.rs`: `require_auth` remains strict, supporting both verified Cloud Run IAP JWTs (`x-goog-iap-jwt-assertion` via [crates/server/src/iap.rs](crates/server/src/iap.rs)) and Bearer RBAC tokens (`GET /api/v1/auth/me` exposes active identity).
 
 ### Phase 1 — GCP Project, APIs & IAM Setup
 ```bash
@@ -247,7 +243,7 @@ rm -rf /tmp/bge-m3
 
 ### Phase 5 — Build Image (Cloud Build), Migrate Schema v6 & Smoke-Test Seed Data
 ```bash
-export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/frenchadmin:$(git -C /home/yawo/code/frenchadmin rev-parse --short HEAD)"
+export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/frenchadmin:$(git rev-parse --short HEAD)"
 export SQL_CONN="$(gcloud sql instances describe "$SQL_INSTANCE" --format='value(connectionName)')"
 
 # Build inside GCP Cloud Build (fast E2_HIGHCPU_8, keeps local disk clean)
@@ -273,7 +269,7 @@ Verify `schema v6` migrated cleanly via a `doctor` job (or Cloud SQL Studio / te
 ### Phase 6 — Deploy Cloud Run API Service
 Using the Cloud SQL Auth Proxy sidecar (via `--add-cloudsql-instances`? **Important:** Cloud Run's built-in `--add-cloudsql-instances` mounts a Unix socket at `/cloudsql/<CONN>`, **not** TCP `127.0.0.1:5432`. Because `tokio_postgres::connect` receives `FRENCHADMIN_POSTGRES_URL`, either run a `gcr.io/cloud-sql-connectors/cloud-sql-proxy` sidecar container listening on `127.0.0.1:5432` **or** verify `host=/cloudsql/<CONN>` URI parsing in `tokio-postgres` during smoke test!).
 
-Recommended: explicit **Cloud SQL Auth Proxy v2 sidecar** listening on `127.0.0.1:5432` in the Cloud Run v2 service YAML (`rust/deploy/service.yaml`), guaranteeing `postgres://user:pass@127.0.0.1:5432/db` works out of the box with `NoTls` over loopback:
+Recommended: explicit **Cloud SQL Auth Proxy v2 sidecar** listening on `127.0.0.1:5432` in the Cloud Run service YAML ([deploy/service.yaml](deploy/service.yaml)), guaranteeing `postgres://user:pass@127.0.0.1:5432/db` works out of the box with `NoTls` over loopback:
 - Container 1 (`frenchadmin`, ingress port `8080`):
   - `1 vCPU / 1 GiB` for lexical FTS (or `2 vCPU / 4 GiB` if `FRENCHADMIN_MODEL_DIR` hybrid ONNX is enabled)
   - TCP startup & liveness probes on port `8080`
@@ -393,14 +389,19 @@ If Option B is selected:
 | Populated Corpus | **4,154** docs (**4,009** LEGI, **134** JADE / 137 versions, **11** BOFiP), **7,385** chunks & FTS rows, **127,503** metadata edges, **4,553** mention edges, **36,947** mentions (`4,497` resolved, `899` ambiguous queued, `11,180` external), `integrity: "ok"`, `fingerprint: 05bff6fe9e3887eddf07f56865d819fb4f39004cb986f2c088b0ee271081348f` |
 | Secret Manager | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
 
-### Repo Files Added in `rust/`
+### Deployment & Cloud Integration Files
 
 - [.dockerignore](.dockerignore)
 - [Dockerfile](Dockerfile) (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`)
-- [scripts/docker-entrypoint.sh](scripts/docker-entrypoint.sh) (writes `0600 /tmp/prod.toml` from `FRENCHADMIN_POSTGRES_URL`, handles `serve` & oneshot CLI modes)
+- [scripts/docker-entrypoint.sh](scripts/docker-entrypoint.sh) (writes `0600 /tmp/prod.toml` from `FRENCHADMIN_POSTGRES_URL`, handles `serve` with `onnx`/`vertex` provider & oneshot CLI modes)
 - [cloudbuild.yaml](cloudbuild.yaml) (`global` pool, `E2_HIGHCPU_8`)
-- [deploy/service.yaml](deploy/service.yaml) (Cloud Run Service with Auth Proxy v2 sidecar + read-only GCS FUSE `/models` + TCP `startupProbe` on `8080`)
-- [deploy/init-job.yaml](deploy/init-job.yaml) (Cloud Run Job for schema v6 migration)
+- [deploy/service.yaml](deploy/service.yaml) (base Cloud Run Service template with Auth Proxy v2 sidecar + read-only GCS FUSE `/models` + TCP `startupProbe` on `8080`)
+- [deploy/init-job.yaml](deploy/init-job.yaml) (Cloud Run Job for schema **v6** + `pgvector` migration)
+- [deploy/ingest-job.yaml](deploy/ingest-job.yaml) (reusable Cloud Run Job for LEGI/JADE/BOFiP `fetch` → `ingest` → `crossref-index` → `status --json`)
+- [deploy/embed-job.yaml](deploy/embed-job.yaml) (resumable Cloud Run Job for Vertex AI `gemini-embedding-001` embeddings, `1 vCPU / 1 GiB`)
+- [deploy/enable_iap.sh](deploy/enable_iap.sh) (direct Cloud Run IAP setup, `^;^` env delimiter, `allUsers` removal, `roles/iap.httpsResourceAccessor` bindings)
+- [crates/server/src/iap.rs](crates/server/src/iap.rs) & [crates/server/tests/iap.rs](crates/server/tests/iap.rs) (ES256 IAP JWT verification + end-to-end role tests)
+- [crates/server/src/vertex_embed.rs](crates/server/src/vertex_embed.rs) (opt-in Vertex AI `gemini-embedding-001` embedder)
 
 ### Verified Live Smoke Checks
 
@@ -448,7 +449,12 @@ If Option B is selected:
 2. **glibc / libstdc++ mismatch with `ort_sys 2.0.0-rc.15`:** `rust:1.94-bookworm` (glibc 2.36 / GCC 12) failed linking (`GLIBC_2.39`, `GLIBCXX_3.4.31`, `__isoc23_strtoll`, `_M_replace_cold`). Switched builder & runtime to `rust:1.94-trixie` / `debian:trixie-slim` (glibc 2.41 / GCC 14).
 3. **Cloud Run TCP `livenessProbe` unsupported:** Removed `livenessProbe` from `deploy/service.yaml`, keeping TCP `startupProbe` on port `8080`.
 4. **Cloud SQL Auth Proxy sidecar probe:** Cloud Run probes the container interface rather than `127.0.0.1`. Kept `--address=127.0.0.1` for PostgreSQL and enabled `--health-check --http-address=0.0.0.0 --http-port=9090` with `httpGet /readiness`.
-5. **Google Front End `/healthz` reservation:** `GET /healthz` returns `404` from GFE on `*.run.app` URLs; use `GET /readyz` (with Bearer token) for health verification on the default Cloud Run URL.
+5. **Google Front End `/healthz` reservation:** `GET /healthz` returns `404` from GFE on `*.run.app` URLs; use `GET /readyz` or `GET /api/v1/auth/me` for health verification on the default Cloud Run URL.
+6. **Direct Cloud Run IAP specifics:** `alg` is **`ES256`**, `iss` is `https://cloud.google.com/iap`, `aud` is `/projects/349772428000/locations/us-west1/services/frenchadmin-api`, and `gcloud --update-env-vars` must use `^;^` delimiter (never `,` or `@`) to keep comma-separated email lists intact.
+7. **CPU BGE-M3 ONNX vs. Vertex AI `gemini-embedding-001`:** Local `BgeM3OnnxEmbedder` runs `batch=1` sequentially (`~0.58 chunks/s`, ~3.5h estimated for 7,385 chunks on `4 vCPU / 8 GiB`). Opt-in Vertex AI `gemini-embedding-001` (`outputDimensionality: 1024`, L2-normalized) embedded all **`7,385` chunks in `479s` (`7m59s`)** on `1 vCPU / 1 GiB`.
+8. **`PostgresStore::index_cross_references` runtime:** Currently inserts edges/mentions row-by-row over `cloud-sql-proxy` (~29 min for 127.5k metadata edges + 36.9k mentions + 4.5k mention edges). Candidate optimization: batch inside PostgreSQL transactions / `UNNEST`.
+9. **Preserving IAP on image rollouts:** Use `gcloud run services update frenchadmin-api --image=...` for routine deploys; `gcloud run services replace deploy/service.yaml` overwrites `iap-enabled` and `FRENCHADMIN_IAP_*` env vars unless [deploy/enable_iap.sh](deploy/enable_iap.sh) is re-run.
+10. **`cloud-sql-proxy` built-in metrics warning:** Logs a harmless `PermissionDenied` (`monitoring.timeSeries.create`) once an hour without `roles/monitoring.metricWriter`; silence with `--enable-builtin-metrics=false` or grant `roles/monitoring.metricWriter`.
 
 ### Next Operational Steps (Not Yet Executed)
 
