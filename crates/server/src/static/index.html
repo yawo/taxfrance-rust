@@ -337,7 +337,7 @@
     <section role="tabpanel" id="tab-reader" aria-labelledby="t-reader">
       <div class="card">
         <form id="f-reader" class="row">
-          <select id="r-corpus" aria-label="Corpus"><option value="legi">legi</option><option value="bofip">bofip</option><option value="jade">jade</option></select>
+          <select id="r-corpus" aria-label="Corpus"><option value="legi">legi</option><option value="bofip">bofip</option><option value="jade">jade</option><option value="rep_min">rep_min</option><option value="convention_fiscale">convention_fiscale</option><option value="judilibre_cass">judilibre_cass</option></select>
           <input id="r-id" class="grow" placeholder="ID source (ex. LEGIARTI000020194702, 3891-PGP, CETATEXT000054993130)" required>
           <label class="muted">Date des faits <input id="r-date" type="date"></label>
           <button class="primary" type="submit" id="b-reader">Ouvrir</button>
@@ -654,11 +654,38 @@
           <div class="row">${modeBadge}${spaceBadge}${tempBadge}</div>
           <span>${hits.length} / ${data.hits.length} résultat(s) · ${elapsedMs} ms</span>
         </div>`;
-        if (!hits.length) {
+        const extHits = data.supplementary_hits || [];
+        if (!hits.length && !extHits.length) {
           out.innerHTML = bar + '<div class="card muted">Aucun résultat correspondant aux filtres sélectionnés.</div>';
           return;
         }
-        out.innerHTML = bar + hits.map((h) => renderHitCard(h, data.facts_date)).join('');
+        const extHtml = extHits.length
+          ? `<h4 style="margin:1rem 0 .45rem">Corpus complémentaires (${extHits.length})</h4>` +
+            extHits.map((eh) => `<article class="card">
+              <div class="row spread">
+                <div class="row">
+                  <span class="badge ok">${esc(eh.corpus)}</span>
+                  <strong>${esc(eh.title)}</strong>
+                  ${eh.opposable_l80a ? '<span class="badge ok">LPF L. 80 A</span>' : ''}
+                </div>
+                <button type="button" class="secondary ext-open-reader" data-corpus="${esc(eh.corpus)}" data-id="${esc(eh.source_id)}">Ouvrir</button>
+              </div>
+              <p class="legal-prose" style="margin:.45rem 0">${esc(eh.snippet)}</p>
+              <div class="meta-line">
+                <span class="mono">${esc(eh.source_id)}</span>
+                <span>Publication : ${esc(eh.publication_date || '—')}</span>
+                <span>Validité : ${esc(eh.valid_from || '—')} → ${esc(eh.valid_to || '—')}</span>
+                <span>${esc(eh.license_id)}</span>
+              </div>
+            </article>`).join('')
+          : '';
+        out.innerHTML = bar + hits.map((h) => renderHitCard(h, data.facts_date)).join('') + extHtml;
+        out.querySelectorAll('.ext-open-reader').forEach((btn) => btn.addEventListener('click', () => {
+          document.getElementById('r-corpus').value = btn.dataset.corpus;
+          document.getElementById('r-id').value = btn.dataset.id;
+          activateTab('reader');
+          loadDocument();
+        }));
       }
       document.querySelectorAll('input[name="s-corpus"]').forEach((cb) => cb.addEventListener('change', renderSearchResults));
 
@@ -863,6 +890,50 @@
         const d = document.getElementById('r-date').value;
         writeHash({ tab: 'reader', corpus: c, id: rawId, d: d || '' });
         await withLoading(document.getElementById('b-reader'), out, async () => {
+          const isExt = ['rep_min', 'convention_fiscale', 'judilibre_cass'].includes(c);
+          if (isExt) {
+            const ext = await api(`/api/v1/ext-corpora/${encodeURIComponent(c)}/${encodeURIComponent(rawId)}`);
+            out.innerHTML = `<div class="card">
+              <div class="row spread">
+                <div class="row"><span class="badge ok">${esc(ext.corpus)}</span><strong>${esc(ext.title)}</strong>${ext.opposable_l80a ? '<span class="badge ok">LPF L. 80 A</span>' : ''}</div>
+                <span class="muted mono">${esc(ext.source_id)}</span>
+              </div>
+              <div class="meta-line">
+                <span>Publication : ${esc(ext.publication_date || '—')}</span>
+                <span>Validité : ${esc(ext.valid_from || '—')} → ${esc(ext.valid_to || '—')}</span>
+                <span>Licence : ${esc(ext.license_id)}</span>
+                <span class="mono">SHA-256 : ${esc((ext.content_digest || '').slice(0, 16))}…</span>
+              </div>
+              ${ext.canonical_uri ? `<p><a href="${esc(ext.canonical_uri)}" target="_blank" rel="noopener">Source officielle ↗</a></p>` : ''}
+              <div class="legal-prose" style="margin-top:.7rem;white-space:pre-wrap">${esc(ext.snippet)}</div>
+              <div class="row" style="margin-top:.75rem"><button type="button" class="secondary" id="btn-ext-notes">Notes privées cabinet</button></div>
+              <div id="rd-extra" style="margin-top:.65rem"></div>
+            </div>`;
+            document.getElementById('btn-ext-notes')?.addEventListener('click', async () => {
+              const entityId = `${ext.corpus}:${ext.source_id}`;
+              const extra = document.getElementById('rd-extra');
+              const loadNotes = async () => {
+                const n = await api(`/api/v1/notes/${encodeURIComponent(entityId)}`);
+                extra.innerHTML = `<div class="card"><div class="row spread"><strong>Notes privées du cabinet</strong><span class="badge ok">local_private_only</span></div>
+                  <form id="f-note-add" class="row" style="margin:.5rem 0"><input id="note-body" class="grow" placeholder="Note interne" required><button class="primary" type="submit">Enregistrer</button></form>
+                  <div id="note-err"></div>
+                  ${(n.notes || []).map((it) => `<div style="border-top:1px solid var(--border);padding:.4rem 0" class="row spread"><div><small class="muted">${esc(it.author)} · ${esc(it.updated_at)}</small><div>${esc(it.body)}</div></div><button type="button" class="secondary note-del" data-note-id="${esc(it.note_id)}">Suppr.</button></div>`).join('') || '<p class="muted">Aucune note.</p>'}</div>`;
+                document.getElementById('f-note-add')?.addEventListener('submit', async (ev) => {
+                  ev.preventDefault();
+                  try {
+                    await api('/api/v1/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entity_id: entityId, body: document.getElementById('note-body').value.trim() }) });
+                    await loadNotes();
+                  } catch (err) { document.getElementById('note-err').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+                });
+                extra.querySelectorAll('.note-del').forEach((btn) => btn.addEventListener('click', async () => {
+                  try { await api(`/api/v1/notes/${encodeURIComponent(btn.dataset.noteId)}`, { method: 'DELETE' }); await loadNotes(); }
+                  catch (err) { document.getElementById('note-err').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+                }));
+              };
+              try { await loadNotes(); } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+            });
+            return;
+          }
           const data = await api(`/api/v1/documents/${encodeURIComponent(c)}/${encodeURIComponent(rawId)}` + (d ? `?facts_date=${encodeURIComponent(d)}` : ''));
           const tempBox = data.temporal
             ? `<div class="alert ${data.temporal.state === 'selected' ? 'ok' : 'warn'}" style="margin-top:.7rem"><strong>Sélection temporelle (${esc(d)}) :</strong> <span class="mono">${esc(JSON.stringify(data.temporal))}</span></div>`
@@ -1184,8 +1255,8 @@
             return;
           }
           out.innerHTML = data.matches.map((m) => `<div style="padding:.4rem 0;border-bottom:1px solid var(--border)" class="row spread">
-            <div><span class="badge ${corpusClass(m.corpus)}">${esc(m.corpus)}</span> <strong>${esc(m.source_id)}</strong> ${esc(m.title || '')}</div>
-            ${m.kind === 'core' ? `<button type="button" class="secondary jump-go" data-corpus="${esc(m.corpus)}" data-id="${esc(m.source_id)}">Ouvrir</button>` : '<span class="badge ok">complémentaire</span>'}
+            <div><span class="badge ${corpusClass(m.corpus)}">${esc(m.corpus)}</span> <strong>${esc(m.source_id)}</strong> ${esc(m.title || '')} ${m.kind === 'supplementary' ? '<span class="badge ok">complémentaire</span>' : ''}</div>
+            <button type="button" class="secondary jump-go" data-corpus="${esc(m.corpus)}" data-id="${esc(m.source_id)}">Ouvrir</button>
           </div>`).join('');
           out.querySelectorAll('.jump-go').forEach((btn) => btn.addEventListener('click', () => {
             document.getElementById('r-corpus').value = btn.dataset.corpus;

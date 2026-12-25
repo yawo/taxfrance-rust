@@ -201,6 +201,8 @@ pub struct ExportRequest {
     pub limit: Option<usize>,
     #[serde(default = "default_export_format")]
     pub format: String,
+    #[serde(default = "crate::default_true")]
+    pub include_supplementary: bool,
 }
 
 fn default_export_format() -> String {
@@ -232,7 +234,7 @@ pub async fn export_evidence_pack(
                 .to_owned(),
         );
     }
-    let items: Vec<ExportEvidenceItem> = outcome
+    let mut items: Vec<ExportEvidenceItem> = outcome
         .hits
         .into_iter()
         .map(|(h, _)| {
@@ -279,6 +281,51 @@ pub async fn export_evidence_pack(
             }
         })
         .collect();
+    if req.include_supplementary {
+        let mut ext_hits = state
+            .store
+            .search_ext_documents(query.clone(), None, limit.min(10))
+            .await?;
+        if let Some(d) = facts_date {
+            let ds = d.to_string();
+            ext_hits.retain(|h| match (h.valid_from.as_deref(), h.valid_to.as_deref()) {
+                (Some(vf), Some(vt)) => ds.as_str() >= vf && ds.as_str() < vt,
+                (Some(vf), None) => ds.as_str() >= vf,
+                _ => false,
+            });
+        }
+        for ext in ext_hits {
+            let authority_label = match ext.corpus.as_str() {
+                "rep_min" if ext.opposable_l80a => {
+                    "Réponse ministérielle publiée au JO (LPF art. L. 80 A)".to_owned()
+                }
+                "rep_min" => {
+                    "Réponse ministérielle (opposabilité L. 80 A non confirmée)".to_owned()
+                }
+                "convention_fiscale" => "Convention fiscale bilatérale".to_owned(),
+                "judilibre_cass" => "Cour de cassation (Judilibre)".to_owned(),
+                other => other.to_owned(),
+            };
+            let opp_note = ext
+                .metadata
+                .get("opposable_note")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            items.push(ExportEvidenceItem {
+                corpus: ext.corpus,
+                source_id: ext.source_id,
+                title: Some(ext.title),
+                text: ext.snippet,
+                valid_from: ext.valid_from,
+                valid_to: ext.valid_to,
+                publication_date: ext.publication_date,
+                authority_label,
+                opposability_note: opp_note,
+                canonical_uri: ext.canonical_uri,
+                artifact_sha256: Some(ext.content_digest),
+            });
+        }
+    }
     let pack = ExportPackInput {
         title: req
             .title

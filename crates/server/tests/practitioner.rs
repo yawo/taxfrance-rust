@@ -254,6 +254,50 @@ async fn practitioner_endpoints_work_end_to_end() {
     assert_eq!(ext["count"], 1);
     assert_eq!(ext["hits"][0]["opposable_l80a"], true);
 
+    // Unified search surfaces supplementary_hits when matching facts_date
+    let (st, uni) = send_json(
+        app.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/search")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "query": "Dutreil", "facts_date": "2025-06-01" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(uni["supplementary_hits"].as_array().unwrap().len(), 1);
+    assert_eq!(uni["supplementary_hits"][0]["source_id"], "AN-16-99999");
+
+    // Unified export includes supplementary_document with L. 80 A label
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/export")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "query": "Dutreil", "facts_date": "2025-06-01", "format": "markdown" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ext_md = String::from_utf8(
+        to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(ext_md.contains("AN-16-99999"));
+    assert!(ext_md.contains("L. 80 A"));
+
     // #14 Private cabinet notes strictly excluded from public search
     let (st, note) = send_json(
         app.clone(),

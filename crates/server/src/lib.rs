@@ -364,6 +364,12 @@ pub(crate) struct SearchRequest {
     facts_date: Option<String>,
     #[serde(default)]
     facets: Option<frenchadmin_retrieval::SearchFacets>,
+    #[serde(default = "default_true")]
+    include_supplementary: bool,
+}
+
+pub(crate) fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize)]
@@ -374,6 +380,7 @@ struct SearchResponse {
     retrieval_mode: &'static str,
     embedding_space_id: Option<String>,
     hits: Vec<SearchHitDto>,
+    supplementary_hits: Vec<frenchadmin_store_sqlite::practitioner::ExtSearchHit>,
 }
 
 pub(crate) struct HybridSearchOutcome {
@@ -700,6 +707,47 @@ async fn search(
         outcome.hits.truncate(limit);
     }
 
+    let supplementary_hits = if request.include_supplementary {
+        let corp_filter: Vec<String> = request
+            .facets
+            .as_ref()
+            .map(|f| f.corpora.clone())
+            .unwrap_or_default();
+        let wants_ext = corp_filter.is_empty()
+            || corp_filter.iter().any(|c| {
+                matches!(
+                    c.to_ascii_lowercase().as_str(),
+                    "rep_min" | "convention_fiscale" | "judilibre_cass"
+                )
+            });
+        if wants_ext {
+            let mut ext = state
+                .store
+                .search_ext_documents(query.clone(), None, limit.min(10))
+                .await?;
+            if !corp_filter.is_empty() {
+                ext.retain(|h| {
+                    corp_filter
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case(&h.corpus))
+                });
+            }
+            if let Some(d) = facts_date {
+                let ds = d.to_string();
+                ext.retain(|h| match (h.valid_from.as_deref(), h.valid_to.as_deref()) {
+                    (Some(vf), Some(vt)) => ds.as_str() >= vf && ds.as_str() < vt,
+                    (Some(vf), None) => ds.as_str() >= vf,
+                    _ => false,
+                });
+            }
+            ext
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
     Ok(Json(SearchResponse {
         query,
         facts_date: facts_date.map(|date| date.to_string()),
@@ -715,6 +763,7 @@ async fn search(
             .into_iter()
             .map(|(hit, _)| hit_to_dto(hit))
             .collect(),
+        supplementary_hits,
     }))
 }
 
