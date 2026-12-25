@@ -1,0 +1,16 @@
+{
+  "description": "Curated French tax smoke-evaluation query set for comparing hybrid_rrf vs lexical_fts on the live pilot corpus. NOT a lawyer-signed ground-truth benchmark.",
+  "facts_date": "2025-06-01",
+  "queries": [
+    { "id": "q1", "query": "taxe foncière sur les propriétés bâties exonération", "expected_corpora": ["legi", "bofip"], "key_terms": ["taxe", "fonci"] },
+    { "id": "q2", "query": "impôt sur les sociétés taux réduit PME", "expected_corpora": ["legi", "bofip"], "key_terms": ["soci", "taux"] },
+    { "id": "q3", "query": "taxe sur la valeur ajoutée déduction immobilisations", "expected_corpora": ["legi", "bofip", "jade"], "key_terms": ["tva", "valeur ajout"] },
+    { "id": "q4", "query": "droit de reprise administration fiscale délai prescription", "expected_corpora": ["legi", "jade", "bofip"], "key_terms": ["reprise", "prescription"] },
+    { "id": "q5", "query": "crédit d'impôt recherche dépenses éligibles", "expected_corpora": ["legi", "bofip", "jade"], "key_terms": ["recherche", "crédit"] },
+    { "id": "q6", "query": "plus-values immobilières des particuliers abattement durée détention", "expected_corpora": ["legi", "bofip"], "key_terms": ["plus-value", "détention"] },
+    { "id": "q7", "query": "rectification contradictoire motivation pénalités mauvaise foi", "expected_corpora": ["legi", "jade", "bofip"], "key_terms": ["rectification", "motivation"] },
+    { "id": "q8", "query": "bénéfices industriels et commerciaux amortissement dégressif", "expected_corpora": ["legi", "bofip"], "key_terms": ["amortissement", "bénéfice"] },
+    { "id": "q9", "query": "opposabilité doctrine administrative BOFiP garantie contre les changements", "expected_corpora": ["legi", "jade", "bofip"], "key_terms": ["doctrine", "opposab"] },
+    { "id": "q10", "query": "contribution économique territoriale CVAE valeur ajoutée", "expected_corpora": ["legi", "bofip"], "key_terms": ["cvae", "valeur ajout"] }
+  ]
+}

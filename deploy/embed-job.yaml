@@ -57,6 +57,7 @@ spec:
                 - --health-check
                 - --http-address=0.0.0.0
                 - --http-port=9090
+                - --enable-builtin-metrics=false
                 - crmhotep-482020:us-west1:frenchadmin-pg
               resources:
                 limits:

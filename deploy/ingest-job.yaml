@@ -16,7 +16,7 @@ spec:
         spec:
           serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
           maxRetries: 0
-          timeoutSeconds: 3600
+          timeoutSeconds: 7200
           containers:
             - name: frenchadmin
               image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:8bcd93e
@@ -54,29 +54,82 @@ spec:
                     rm -f "/tmp/downloads/${filename}"
                   }
 
-                  IFS=',' read -r -a LEGI_LIST <<< "${LEGI_FILES:-}"
+                  # Optional explicit BOFiP stock archive override (e.g. full active doctrine).
+                  if [[ -n "${BOFIP_STOCK_URL:-}" ]]; then
+                    stock_name="${BOFIP_STOCK_FILENAME:-bofip_stock_live.tgz}"
+                    ingest_remote bofip bofip "$stock_name" "$BOFIP_STOCK_URL"
+                  fi
+
+                  if [[ -n "${LEGI_FILES:-}" ]]; then
+                    IFS=',' read -r -a LEGI_LIST <<< "$LEGI_FILES"
+                  elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
+                    mapfile -t LEGI_LIST < <(
+                      curl -fsSL --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/LEGI/" \
+                        | grep -oE 'LEGI_[0-9]{8}-[0-9]{6}\.tar\.gz' | sort -u | tail -n "${DISCOVER_COUNT:-2}"
+                    )
+                  else
+                    LEGI_LIST=()
+                  fi
                   for f in "${LEGI_LIST[@]}"; do
                     [[ -z "$f" ]] && continue
                     ingest_remote legi dila-deltas "$f" "https://echanges.dila.gouv.fr/OPENDATA/LEGI/${f}"
                   done
 
-                  IFS=',' read -r -a JADE_LIST <<< "${JADE_FILES:-}"
+                  if [[ -n "${JADE_FILES:-}" ]]; then
+                    IFS=',' read -r -a JADE_LIST <<< "$JADE_FILES"
+                  elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
+                    mapfile -t JADE_LIST < <(
+                      curl -fsSL --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/JADE/" \
+                        | grep -oE 'JADE_[0-9]{8}-[0-9]{6}\.tar\.gz' | sort -u | tail -n "${DISCOVER_COUNT:-2}"
+                    )
+                  else
+                    JADE_LIST=()
+                  fi
                   for f in "${JADE_LIST[@]}"; do
                     [[ -z "$f" ]] && continue
                     ingest_remote jade dila-deltas "$f" "https://echanges.dila.gouv.fr/OPENDATA/JADE/${f}"
                   done
 
-                  IFS=',' read -r -a BOFIP_LIST <<< "${BOFIP_SPECS:-}"
+                  if [[ -n "${BOFIP_SPECS:-}" ]]; then
+                    IFS=',' read -r -a BOFIP_LIST <<< "$BOFIP_SPECS"
+                  elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
+                    # Extract latest flux URLs (e.g. https://bofip.impots.gouv.fr/opendata/flux/52) without python3.
+                    mapfile -t BOFIP_LIST < <(
+                      curl -fsSL --max-time 30 "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/bofip-impots/records?limit=10" \
+                        | grep -oE 'https://bofip\.impots\.gouv\.fr/opendata/flux/[0-9]+' \
+                        | sort -u -t/ -k6,6n \
+                        | tail -n "${DISCOVER_COUNT:-2}" \
+                        | while read -r url; do
+                            id="${url##*/}"
+                            echo "${id}:bofip_flux_${id}.tgz"
+                          done
+                    )
+                  else
+                    BOFIP_LIST=()
+                  fi
                   for spec in "${BOFIP_LIST[@]}"; do
                     [[ -z "$spec" ]] && continue
-                    local_id="${spec%%:*}"
-                    local_name="${spec#*:}"
-                    ingest_remote bofip bofip "$local_name" "https://bofip.impots.gouv.fr/opendata/flux/${local_id}"
+                    fid="${spec%%:*}"
+                    fname="${spec#*:}"
+                    ingest_remote bofip bofip "$fname" "https://bofip.impots.gouv.fr/opendata/flux/${fid}"
                   done
 
                   if [[ "${RUN_CROSSREF:-1}" == "1" ]]; then
                     echo "=== Running crossref-index ==="
                     /usr/local/bin/docker-entrypoint.sh crossref-index
+                  fi
+
+                  if [[ "${RUN_EMBED:-0}" == "1" ]]; then
+                    echo "=== Running Vertex AI embed ==="
+                    /usr/local/bin/docker-entrypoint.sh embed \
+                      --embed-provider vertex \
+                      --vertex-project "${FRENCHADMIN_VERTEX_PROJECT:-crmhotep-482020}" \
+                      --vertex-location "${FRENCHADMIN_VERTEX_LOCATION:-us-west1}" \
+                      --vertex-model "${FRENCHADMIN_VERTEX_MODEL:-gemini-embedding-001}" \
+                      --space-id "${FRENCHADMIN_SPACE_ID:-vertex-gemini-embedding-001-1024}" \
+                      --batch-size 16 \
+                      --activate \
+                      --json
                   fi
 
                   echo "=== Final DB status ==="
@@ -89,14 +142,22 @@ spec:
                       key: latest
                 - name: FRENCHADMIN_ALLOW_PARTIAL
                   value: "true"
-                - name: LEGI_FILES
-                  value: "LEGI_20261224-221423.tar.gz,LEGI_20261225-201430.tar.gz"
-                - name: JADE_FILES
-                  value: "JADE_20261224-221423.tar.gz,JADE_20261225-201430.tar.gz"
-                - name: BOFIP_SPECS
-                  value: "50:bofip_flux_live_20261203_20261209.tgz,51:bofip_flux_live_20261210_20261216.tgz,52:bofip_flux_live_20261217_20261223.tgz"
+                - name: AUTO_DISCOVER
+                  value: "1"
+                - name: DISCOVER_COUNT
+                  value: "2"
                 - name: RUN_CROSSREF
                   value: "1"
+                - name: RUN_EMBED
+                  value: "1"
+                - name: FRENCHADMIN_VERTEX_PROJECT
+                  value: crmhotep-482020
+                - name: FRENCHADMIN_VERTEX_LOCATION
+                  value: us-west1
+                - name: FRENCHADMIN_VERTEX_MODEL
+                  value: gemini-embedding-001
+                - name: FRENCHADMIN_SPACE_ID
+                  value: vertex-gemini-embedding-001-1024
                 - name: RUST_LOG
                   value: info
               resources:
@@ -112,6 +173,7 @@ spec:
                 - --health-check
                 - --http-address=0.0.0.0
                 - --http-port=9090
+                - --enable-builtin-metrics=false
                 - crmhotep-482020:us-west1:frenchadmin-pg
               resources:
                 limits:

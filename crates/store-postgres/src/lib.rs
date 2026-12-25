@@ -20,7 +20,9 @@ use frenchadmin_parser::ParsedDocument;
 use frenchadmin_retrieval::{EmbeddingSpace, validate_dense_vector};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio_postgres::{Client, NoTls};
+use tokio::sync::RwLock;
+use tokio_postgres::types::ToSql;
+use tokio_postgres::{Client, NoTls, Row};
 use uuid::Uuid;
 
 use crate::schema::{PG_SCHEMA_STATEMENTS, PG_SCHEMA_VERSION};
@@ -70,22 +72,154 @@ pub struct PgGraphEdge {
     pub depth: i32,
 }
 
+/// Reconnecting single-connection handle for `tokio-postgres`.
+///
+/// The read path is lock-free except for a shared `RwLock::read()`. When
+/// Cloud SQL restarts or drops an idle socket, the next query detects
+/// `client.is_closed()` (or retries once on an `is_closed()` error) and
+/// transparently opens a fresh connection.
+#[derive(Clone)]
+pub struct PgConn {
+    database_url: Arc<str>,
+    inner: Arc<RwLock<Arc<Client>>>,
+}
+
+impl PgConn {
+    pub async fn connect(database_url: &str) -> Result<Self, PgStoreError> {
+        let client = open_pg_client(database_url).await?;
+        Ok(Self {
+            database_url: Arc::from(database_url),
+            inner: Arc::new(RwLock::new(client)),
+        })
+    }
+
+    /// Return a live `Arc<Client>`, reconnecting if the current connection closed.
+    pub async fn snapshot(&self) -> Result<Arc<Client>, PgStoreError> {
+        {
+            let guard = self.inner.read().await;
+            if !guard.is_closed() {
+                return Ok(Arc::clone(&guard));
+            }
+        }
+        self.reconnect_if_matches(None).await
+    }
+
+    async fn reconnect_if_matches(
+        &self,
+        failed: Option<&Arc<Client>>,
+    ) -> Result<Arc<Client>, PgStoreError> {
+        let mut guard = self.inner.write().await;
+        if let Some(prev) = failed
+            && !Arc::ptr_eq(&guard, prev)
+            && !guard.is_closed()
+        {
+            return Ok(Arc::clone(&guard));
+        }
+        if failed.is_none() && !guard.is_closed() {
+            return Ok(Arc::clone(&guard));
+        }
+        tracing::info!("reconnecting to PostgreSQL after closed connection");
+        let fresh = open_pg_client(&self.database_url).await?;
+        *guard = Arc::clone(&fresh);
+        Ok(fresh)
+    }
+
+    pub async fn query(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, PgStoreError> {
+        let client = self.snapshot().await?;
+        match client.query(sql, params).await {
+            Ok(rows) => Ok(rows),
+            Err(err) if err.is_closed() => {
+                let fresh = self.reconnect_if_matches(Some(&client)).await?;
+                Ok(fresh.query(sql, params).await?)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub async fn query_one(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Row, PgStoreError> {
+        let client = self.snapshot().await?;
+        match client.query_one(sql, params).await {
+            Ok(row) => Ok(row),
+            Err(err) if err.is_closed() => {
+                let fresh = self.reconnect_if_matches(Some(&client)).await?;
+                Ok(fresh.query_one(sql, params).await?)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub async fn query_opt(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Option<Row>, PgStoreError> {
+        let client = self.snapshot().await?;
+        match client.query_opt(sql, params).await {
+            Ok(row) => Ok(row),
+            Err(err) if err.is_closed() => {
+                let fresh = self.reconnect_if_matches(Some(&client)).await?;
+                Ok(fresh.query_opt(sql, params).await?)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub async fn execute(
+        &self,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, PgStoreError> {
+        let client = self.snapshot().await?;
+        match client.execute(sql, params).await {
+            Ok(n) => Ok(n),
+            Err(err) if err.is_closed() => {
+                let fresh = self.reconnect_if_matches(Some(&client)).await?;
+                Ok(fresh.execute(sql, params).await?)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    pub async fn batch_execute(&self, sql: &str) -> Result<(), PgStoreError> {
+        let client = self.snapshot().await?;
+        match client.batch_execute(sql).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.is_closed() => {
+                let fresh = self.reconnect_if_matches(Some(&client)).await?;
+                Ok(fresh.batch_execute(sql).await?)
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+}
+
+async fn open_pg_client(database_url: &str) -> Result<Arc<Client>, PgStoreError> {
+    let (client, connection) = tokio_postgres::connect(database_url, NoTls).await?;
+    tokio::spawn(async move {
+        if let Err(err) = connection.await {
+            tracing::error!(error = %err, "PostgreSQL connection error");
+        }
+    });
+    Ok(Arc::new(client))
+}
+
 #[derive(Clone)]
 pub struct PostgresStore {
-    client: Arc<Client>,
+    client: PgConn,
 }
 
 impl PostgresStore {
     pub async fn connect(database_url: &str, _max_connections: u32) -> Result<Self, PgStoreError> {
-        let (client, connection) = tokio_postgres::connect(database_url, NoTls).await?;
-        tokio::spawn(async move {
-            if let Err(err) = connection.await {
-                tracing::error!(error = %err, "PostgreSQL connection error");
-            }
-        });
-        Ok(Self {
-            client: Arc::new(client),
-        })
+        let client = PgConn::connect(database_url).await?;
+        Ok(Self { client })
     }
 
     pub async fn migrate(&self) -> Result<i64, PgStoreError> {
@@ -96,28 +230,28 @@ impl PostgresStore {
                 "database schema_version {current} is newer than supported {PG_SCHEMA_VERSION}"
             )));
         }
-        self.client.batch_execute("BEGIN").await?;
+        let conn = self.client.snapshot().await?;
+        conn.batch_execute("BEGIN").await?;
         let res = async {
             for stmt in PG_SCHEMA_STATEMENTS {
-                self.client.batch_execute(stmt).await?;
+                conn.batch_execute(stmt).await?;
             }
-            self.client
-                .execute(
-                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', $1)
-                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                    &[&PG_SCHEMA_VERSION.to_string()],
-                )
-                .await?;
+            conn.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('schema_version', $1)
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                &[&PG_SCHEMA_VERSION.to_string()],
+            )
+            .await?;
             Ok::<_, PgStoreError>(())
         }
         .await;
         match res {
             Ok(()) => {
-                self.client.batch_execute("COMMIT").await?;
+                conn.batch_execute("COMMIT").await?;
                 Ok(PG_SCHEMA_VERSION)
             }
             Err(err) => {
-                let _ = self.client.batch_execute("ROLLBACK").await;
+                let _ = conn.batch_execute("ROLLBACK").await;
                 Err(err)
             }
         }

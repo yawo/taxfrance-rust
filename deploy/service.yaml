@@ -49,15 +49,24 @@ spec:
                 secretKeyRef:
                   name: frenchadmin-token-admin
                   key: latest
-            - name: FRENCHADMIN_MODEL_DIR
-              value: /models
+            - name: FRENCHADMIN_EMBED_PROVIDER
+              value: vertex
+            - name: FRENCHADMIN_VERTEX_PROJECT
+              value: crmhotep-482020
+            - name: FRENCHADMIN_VERTEX_LOCATION
+              value: us-west1
+            - name: FRENCHADMIN_VERTEX_MODEL
+              value: gemini-embedding-001
             - name: FRENCHADMIN_SPACE_ID
-              value: bge-m3-onnx-int8-ort2
+              value: vertex-gemini-embedding-001-1024
+            - name: FRENCHADMIN_DECIDER_PROVIDER
+              value: gemini-decision-2
+            - name: FRENCHADMIN_DECIDER_PROJECT
+              value: crmhotep-482020
+            - name: FRENCHADMIN_DECIDER_MODEL
+              value: gemini-decision-2
             - name: RUST_LOG
               value: info
-          volumeMounts:
-            - name: bge-m3-models
-              mountPath: /models
           resources:
             limits:
               cpu: "2"
@@ -82,6 +91,7 @@ spec:
             - --health-check
             - --http-address=0.0.0.0
             - --http-port=9090
+            - --enable-builtin-metrics=false
             - crmhotep-482020:us-west1:frenchadmin-pg
           resources:
             limits:
@@ -95,11 +105,7 @@ spec:
             periodSeconds: 2
             timeoutSeconds: 2
             failureThreshold: 30
-      volumes:
-        - name: bge-m3-models
-          csi:
-            driver: gcsfuse.run.googleapis.com
-            readOnly: true
-            volumeAttributes:
-              bucketName: crmhotep-482020-frenchadmin-data
-              mountOptions: only-dir=models/bge-m3-onnx-int8
+      # Note: To fall back to local BGE-M3 ONNX instead of Vertex AI, set
+      # FRENCHADMIN_EMBED_PROVIDER=onnx, FRENCHADMIN_MODEL_DIR=/models,
+      # FRENCHADMIN_SPACE_ID=bge-m3-onnx-int8-ort2, and re-attach the GCS FUSE
+      # volume for gs://crmhotep-482020-frenchadmin-data (only-dir=models/bge-m3-onnx-int8).

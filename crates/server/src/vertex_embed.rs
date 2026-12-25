@@ -281,7 +281,7 @@ impl Embedder for VertexEmbedder {
     }
 }
 
-fn is_safe_segment(s: &str, allow_colon: bool) -> bool {
+pub(crate) fn is_safe_segment(s: &str, allow_colon: bool) -> bool {
     !s.is_empty()
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric()
@@ -292,7 +292,7 @@ fn is_safe_segment(s: &str, allow_colon: bool) -> bool {
         })
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> &str {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> &str {
     match text.char_indices().nth(max_chars) {
         Some((idx, _)) => &text[..idx],
         None => text,
@@ -348,7 +348,7 @@ fn parse_predict_response(
     Ok(out)
 }
 
-fn fetch_metadata_token() -> Result<(String, Duration), VectorError> {
+pub(crate) fn fetch_metadata_token() -> Result<(String, Duration), VectorError> {
     let output = Command::new("curl")
         .args([
             "--fail",
@@ -425,7 +425,7 @@ impl Drop for TempHeaderFile {
     }
 }
 
-fn post_json_https(
+pub(crate) fn post_json_https(
     url: &str,
     bearer_token: &str,
     body: &[u8],

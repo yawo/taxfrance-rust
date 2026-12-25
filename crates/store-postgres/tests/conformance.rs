@@ -211,4 +211,56 @@ async fn postgres_conformance_fts_pgvector_cte_and_privacy() {
     assert_eq!(health.retrieval_mode, "hybrid_rrf");
     assert_eq!(health.embedded_chunks, 1);
     assert!(store.delete_dossier(&dos.dossier_id).await.unwrap());
+
+    // Batched put_embedding_batch with duplicate chunk_id + sparse terms.
+    store
+        .put_embedding_batch(
+            "bge-m3-pg-test",
+            &[
+                (chunk_uuid.to_string(), vec.clone(), vec![(10, 0.5)]),
+                (
+                    chunk_uuid.to_string(),
+                    vec.clone(),
+                    vec![(10, 0.9), (25, 0.3)],
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.chunk_vector_count("bge-m3-pg-test").await.unwrap(), 1);
+    assert_eq!(
+        store
+            .chunk_sparse_term_count("bge-m3-pg-test")
+            .await
+            .unwrap(),
+        2
+    );
+
+    // Batched index_cross_references (UNNEST path).
+    let xref_report = store
+        .index_cross_references(&frenchadmin_crossref::ResolutionPolicy::default())
+        .await
+        .unwrap();
+    assert!(xref_report.documents_scanned >= 1);
+
+    // Auto-reconnect: terminate store's backend session from a second connection,
+    // then verify the next query transparently reconnects.
+    let killer = PostgresStore::connect(&url, 1).await.unwrap();
+    // Run a query via killer's own check first, then terminate all other sessions.
+    let (k_client, k_conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    tokio::spawn(async move {
+        let _ = k_conn.await;
+    });
+    k_client
+        .execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
+            &[],
+        )
+        .await
+        .unwrap();
+    drop(killer);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(store.schema_version().await.unwrap(), Some(6));
 }

@@ -553,6 +553,16 @@ impl AppStore {
         }
     }
 
+    pub async fn put_decision_record(&self, record: DecisionRecord) -> Result<(), AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                Ok(blocking_sqlite(move || s.put_decision_record(&record)).await?)
+            }
+            Self::Postgres(pg) => Ok(pg.put_decision_record(&record).await?),
+        }
+    }
+
     pub async fn get_decision_record(
         &self,
         decision_id: String,

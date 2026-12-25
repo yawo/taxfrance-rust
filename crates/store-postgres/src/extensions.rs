@@ -644,40 +644,89 @@ impl PostgresStore {
         space_id: &str,
         items: &[PgEmbeddingBundleItem],
     ) -> Result<(), PgStoreError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        // Deduplicate by chunk_id (last wins) so ON CONFLICT DO UPDATE never hits 21000.
+        type EmbeddingSlices<'a> = (&'a [f32], &'a [(u32, f32)]);
+        let mut dedup: std::collections::HashMap<Uuid, EmbeddingSlices<'_>> =
+            std::collections::HashMap::with_capacity(items.len());
+        let mut order: Vec<Uuid> = Vec::with_capacity(items.len());
         for (chunk_id, dense, sparse) in items {
             let cid = Uuid::parse_str(chunk_id)
                 .map_err(|e| PgStoreError::Vector(format!("invalid chunk_id {chunk_id}: {e}")))?;
             validate_dense_vector(dense, 1024).map_err(|e| PgStoreError::Vector(e.to_string()))?;
-            let literal = format_pg_vector(dense);
-            self.client
-                .execute(
-                    "INSERT INTO chunk_vector_bge_m3(chunk_pk, space_id, embedding)
-                     VALUES ($1, $2, $3::text::vector)
-                     ON CONFLICT (chunk_pk, space_id) DO UPDATE SET embedding = EXCLUDED.embedding",
-                    &[&cid, &space_id, &literal],
-                )
-                .await?;
-            self.client
-                .execute(
-                    "DELETE FROM chunk_sparse_term WHERE space_id = $1 AND chunk_pk = $2",
-                    &[&space_id, &cid],
-                )
-                .await?;
-            for &(term_id, weight) in sparse {
-                if weight.is_finite() && weight > 0.0 {
-                    let tid = i64::from(term_id);
-                    let w = f64::from(weight);
-                    self.client
-                        .execute(
-                            "INSERT INTO chunk_sparse_term(space_id, chunk_pk, term_id, weight)
-                             VALUES ($1, $2, $3, $4)",
-                            &[&space_id, &cid, &tid, &w],
-                        )
-                        .await?;
+            if !dedup.contains_key(&cid) {
+                order.push(cid);
+            }
+            dedup.insert(cid, (dense.as_slice(), sparse.as_slice()));
+        }
+
+        let mut cids = Vec::with_capacity(order.len());
+        let mut literals = Vec::with_capacity(order.len());
+        let mut sparse_cids: Vec<Uuid> = Vec::new();
+        let mut sparse_tids: Vec<i64> = Vec::new();
+        let mut sparse_weights: Vec<f64> = Vec::new();
+        let mut delete_sparse_cids: Vec<Uuid> = Vec::new();
+
+        for cid in order {
+            let (dense, sparse) = dedup[&cid];
+            cids.push(cid);
+            literals.push(format_pg_vector(dense));
+            if !sparse.is_empty() {
+                delete_sparse_cids.push(cid);
+                let mut seen_tid = std::collections::HashSet::with_capacity(sparse.len());
+                for &(term_id, weight) in sparse {
+                    if weight.is_finite() && weight > 0.0 && seen_tid.insert(term_id) {
+                        sparse_cids.push(cid);
+                        sparse_tids.push(i64::from(term_id));
+                        sparse_weights.push(f64::from(weight));
+                    }
                 }
             }
         }
-        Ok(())
+
+        let conn = self.client.snapshot().await?;
+        conn.batch_execute("BEGIN").await?;
+        let res = async {
+            conn.execute(
+                "INSERT INTO chunk_vector_bge_m3(chunk_pk, space_id, embedding)
+                 SELECT c, $1, e::vector
+                 FROM UNNEST($2::uuid[], $3::text[]) AS t(c, e)
+                 ON CONFLICT (chunk_pk, space_id) DO UPDATE SET embedding = EXCLUDED.embedding",
+                &[&space_id, &cids, &literals],
+            )
+            .await?;
+            if !delete_sparse_cids.is_empty() {
+                conn.execute(
+                    "DELETE FROM chunk_sparse_term WHERE space_id = $1 AND chunk_pk = ANY($2::uuid[])",
+                    &[&space_id, &delete_sparse_cids],
+                )
+                .await?;
+            }
+            if !sparse_cids.is_empty() {
+                conn.execute(
+                    "INSERT INTO chunk_sparse_term(space_id, chunk_pk, term_id, weight)
+                     SELECT $1, c, tid, w
+                     FROM UNNEST($2::uuid[], $3::bigint[], $4::double precision[]) AS t(c, tid, w)
+                     ON CONFLICT (space_id, chunk_pk, term_id) DO UPDATE SET weight = EXCLUDED.weight",
+                    &[&space_id, &sparse_cids, &sparse_tids, &sparse_weights],
+                )
+                .await?;
+            }
+            Ok::<_, PgStoreError>(())
+        }
+        .await;
+        match res {
+            Ok(()) => {
+                conn.batch_execute("COMMIT").await?;
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.batch_execute("ROLLBACK").await;
+                Err(err)
+            }
+        }
     }
 
     pub async fn chunk_vector_count(&self, space_id: &str) -> Result<i64, PgStoreError> {
@@ -1211,6 +1260,7 @@ impl PostgresStore {
         &self,
         policy: &ResolutionPolicy,
     ) -> Result<PgCrossrefIndexReport, PgStoreError> {
+        const BATCH_SIZE: usize = 500;
         let mut report = PgCrossrefIndexReport::default();
         let cat_rows = self
             .client
@@ -1261,6 +1311,7 @@ impl PostgresStore {
             .await?;
         report.documents_scanned = ver_rows.len();
 
+        let mut edge_buf: Vec<RelationEdge> = Vec::with_capacity(BATCH_SIZE);
         for r in ver_rows {
             let corpus_s: String = r.get(0);
             let source_id: String = r.get(1);
@@ -1297,7 +1348,7 @@ impl PostgresStore {
                     };
                     let rkind = dila_link_to_kind(ltype);
                     let edge_id = deterministic_edge_id(src, dst, rkind, None, &art_digest);
-                    self.put_relation_edge(&RelationEdge {
+                    edge_buf.push(RelationEdge {
                         edge_id,
                         source_entity_id: src.to_owned(),
                         target_entity_id: dst.to_owned(),
@@ -1310,9 +1361,12 @@ impl PostgresStore {
                         reviewed_at: None,
                         valid_from: vf,
                         valid_to: vt,
-                    })
-                    .await?;
+                    });
                     report.metadata_edges_written += 1;
+                    if edge_buf.len() >= BATCH_SIZE {
+                        self.flush_relation_edges(&edge_buf).await?;
+                        edge_buf.clear();
+                    }
                 }
             } else if corpus_s == "bofip"
                 && let Some(rels) = raw.get("relations").and_then(serde_json::Value::as_array)
@@ -1335,7 +1389,7 @@ impl PostgresStore {
                     };
                     let rkind = bofip_relation_to_kind(rtype);
                     let edge_id = deterministic_edge_id(src, dst, rkind, None, &art_digest);
-                    self.put_relation_edge(&RelationEdge {
+                    edge_buf.push(RelationEdge {
                         edge_id,
                         source_entity_id: src.to_owned(),
                         target_entity_id: dst.to_owned(),
@@ -1348,11 +1402,18 @@ impl PostgresStore {
                         reviewed_at: None,
                         valid_from: None,
                         valid_to: None,
-                    })
-                    .await?;
+                    });
                     report.metadata_edges_written += 1;
+                    if edge_buf.len() >= BATCH_SIZE {
+                        self.flush_relation_edges(&edge_buf).await?;
+                        edge_buf.clear();
+                    }
                 }
             }
+        }
+        if !edge_buf.is_empty() {
+            self.flush_relation_edges(&edge_buf).await?;
+            edge_buf.clear();
         }
 
         let unit_rows = self
@@ -1369,6 +1430,8 @@ impl PostgresStore {
             )
             .await?;
 
+        let mut mention_buf: Vec<MentionBatchRow> = Vec::with_capacity(BATCH_SIZE);
+        let mut review_buf: Vec<ReviewItem> = Vec::with_capacity(BATCH_SIZE);
         for r in unit_rows {
             let unit_uuid: Uuid = r.get(0);
             let corpus_s: String = r.get(1);
@@ -1413,16 +1476,28 @@ impl PostgresStore {
                     ResolutionStatus::External => report.mentions_external += 1,
                     ResolutionStatus::Reviewed => {}
                 }
-                self.put_mention(
-                    mention,
-                    res.status,
-                    res.target_document_id.map(|id| id.0),
-                    res.target_version_id.map(|id| id.0),
-                    Some(f64::from(res.confidence.value())),
-                    Some(res.confidence.kind().as_str()),
-                    None,
-                )
-                .await?;
+                let parse_status = match mention.parse_status {
+                    frenchadmin_crossref::ParseStatus::Ok => "ok",
+                    frenchadmin_crossref::ParseStatus::Partial => "partial",
+                    frenchadmin_crossref::ParseStatus::Unparseable => "unparseable",
+                };
+                mention_buf.push(MentionBatchRow {
+                    mention_id: mention.mention_id.0,
+                    source_unit_id: unit_uuid,
+                    start_byte: mention.span.start as i64,
+                    end_byte: mention.span.end as i64,
+                    raw_surface: mention.raw_surface.clone(),
+                    normalized_surface: mention.normalized_surface.clone(),
+                    expression_json: serde_json::to_value(&mention.expression)?,
+                    parse_status,
+                    resolver_version: mention.resolver_version.clone(),
+                    resolution_status: res.status.as_str(),
+                    target_document_id: res.target_document_id.map(|id| id.0),
+                    target_version_id: res.target_version_id.map(|id| id.0),
+                    score: Some(f64::from(res.confidence.value())),
+                    score_kind: Some(res.confidence.kind().as_str()),
+                    source_date: mention.source_date,
+                });
                 if res.accepted_as_edge {
                     let targets: Vec<&str> = if !res.expanded_targets.is_empty() {
                         res.expanded_targets.iter().map(String::as_str).collect()
@@ -1445,7 +1520,7 @@ impl PostgresStore {
                             Some(&mention.mention_id.to_string()),
                             &art_digest,
                         );
-                        self.put_relation_edge(&RelationEdge {
+                        edge_buf.push(RelationEdge {
                             edge_id,
                             source_entity_id: source_id.clone(),
                             target_entity_id: target.to_owned(),
@@ -1458,15 +1533,14 @@ impl PostgresStore {
                             reviewed_at: None,
                             valid_from: vf,
                             valid_to: vt,
-                        })
-                        .await?;
+                        });
                         report.mention_edges_written += 1;
                     }
                 } else if res.status == ResolutionStatus::Ambiguous {
                     let item_id = format!("rev-{}", mention.mention_id);
                     let input_digest =
                         Sha256Digest::of_bytes(mention.context_window.as_bytes()).to_hex();
-                    self.put_review_item(&ReviewItem {
+                    review_buf.push(ReviewItem {
                         item_id,
                         item_kind: ReviewItemKind::TargetResolution,
                         mention_id: mention.mention_id,
@@ -1476,13 +1550,232 @@ impl PostgresStore {
                         created_at: Utc::now().to_rfc3339(),
                         claimed_by: None,
                         claimed_at: None,
-                    })
-                    .await?;
+                    });
                     report.review_items_enqueued += 1;
+                }
+
+                if mention_buf.len() >= BATCH_SIZE
+                    || edge_buf.len() >= BATCH_SIZE
+                    || review_buf.len() >= BATCH_SIZE
+                {
+                    // Flush mentions before dependent edges/review items (FK ordering).
+                    self.flush_mentions(&mention_buf).await?;
+                    mention_buf.clear();
+                    self.flush_relation_edges(&edge_buf).await?;
+                    edge_buf.clear();
+                    self.flush_review_items(&review_buf).await?;
+                    review_buf.clear();
                 }
             }
         }
+        if !mention_buf.is_empty() {
+            self.flush_mentions(&mention_buf).await?;
+        }
+        if !edge_buf.is_empty() {
+            self.flush_relation_edges(&edge_buf).await?;
+        }
+        if !review_buf.is_empty() {
+            self.flush_review_items(&review_buf).await?;
+        }
         Ok(report)
+    }
+
+    async fn flush_relation_edges(&self, edges: &[RelationEdge]) -> Result<(), PgStoreError> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let mut edge_ids = Vec::with_capacity(edges.len());
+        let mut sources = Vec::with_capacity(edges.len());
+        let mut targets = Vec::with_capacity(edges.len());
+        let mut kinds = Vec::with_capacity(edges.len());
+        let mut mention_ids: Vec<Option<Uuid>> = Vec::with_capacity(edges.len());
+        let mut evidence_kinds = Vec::with_capacity(edges.len());
+        let mut digests = Vec::with_capacity(edges.len());
+        let mut versions = Vec::with_capacity(edges.len());
+        let mut reviewers: Vec<Option<&str>> = Vec::with_capacity(edges.len());
+        let mut valid_froms: Vec<Option<NaiveDate>> = Vec::with_capacity(edges.len());
+        let mut valid_tos: Vec<Option<NaiveDate>> = Vec::with_capacity(edges.len());
+        for e in edges {
+            edge_ids.push(e.edge_id.as_str());
+            sources.push(e.source_entity_id.as_str());
+            targets.push(e.target_entity_id.as_str());
+            kinds.push(e.relation_kind.as_str());
+            mention_ids.push(e.mention_id.map(|m| m.0));
+            evidence_kinds.push(e.evidence_kind.as_str());
+            digests.push(e.source_artifact_digest.to_hex());
+            versions.push(e.resolver_version.as_str());
+            reviewers.push(e.reviewed_by.as_deref());
+            valid_froms.push(e.valid_from);
+            valid_tos.push(e.valid_to);
+        }
+        self.client
+            .execute(
+                "INSERT INTO relation_edge(
+                    edge_id, source_entity_id, target_entity_id, relation_kind,
+                    mention_id, evidence_kind, source_artifact_digest, resolver_version,
+                    reviewed_by, reviewed_at, valid_from, valid_to
+                )
+                SELECT eid, src, dst, rk, mid, ev, dig, rv, rb, NULL::timestamptz, vf, vt
+                FROM UNNEST(
+                    $1::text[], $2::text[], $3::text[], $4::text[], $5::uuid[],
+                    $6::text[], $7::text[], $8::text[], $9::text[], $10::date[], $11::date[]
+                ) AS t(eid, src, dst, rk, mid, ev, dig, rv, rb, vf, vt)
+                ON CONFLICT (edge_id) DO NOTHING",
+                &[
+                    &edge_ids,
+                    &sources,
+                    &targets,
+                    &kinds,
+                    &mention_ids,
+                    &evidence_kinds,
+                    &digests,
+                    &versions,
+                    &reviewers,
+                    &valid_froms,
+                    &valid_tos,
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn flush_mentions(&self, mentions: &[MentionBatchRow]) -> Result<(), PgStoreError> {
+        if mentions.is_empty() {
+            return Ok(());
+        }
+        // Deduplicate by mention_id (last wins) so ON CONFLICT DO UPDATE never hits 21000.
+        let mut dedup: std::collections::HashMap<Uuid, &MentionBatchRow> =
+            std::collections::HashMap::with_capacity(mentions.len());
+        let mut order = Vec::with_capacity(mentions.len());
+        for m in mentions {
+            if !dedup.contains_key(&m.mention_id) {
+                order.push(m.mention_id);
+            }
+            dedup.insert(m.mention_id, m);
+        }
+        let mut ids = Vec::with_capacity(order.len());
+        let mut unit_ids = Vec::with_capacity(order.len());
+        let mut starts = Vec::with_capacity(order.len());
+        let mut ends = Vec::with_capacity(order.len());
+        let mut raws = Vec::with_capacity(order.len());
+        let mut norms = Vec::with_capacity(order.len());
+        let mut exprs = Vec::with_capacity(order.len());
+        let mut pstats = Vec::with_capacity(order.len());
+        let mut rvers = Vec::with_capacity(order.len());
+        let mut rstats = Vec::with_capacity(order.len());
+        let mut tdids: Vec<Option<Uuid>> = Vec::with_capacity(order.len());
+        let mut tvids: Vec<Option<Uuid>> = Vec::with_capacity(order.len());
+        let mut scores: Vec<Option<f64>> = Vec::with_capacity(order.len());
+        let mut skinds: Vec<Option<&str>> = Vec::with_capacity(order.len());
+        let mut sdates: Vec<Option<NaiveDate>> = Vec::with_capacity(order.len());
+        for id in order {
+            let m = dedup[&id];
+            ids.push(m.mention_id);
+            unit_ids.push(m.source_unit_id);
+            starts.push(m.start_byte);
+            ends.push(m.end_byte);
+            raws.push(m.raw_surface.as_str());
+            norms.push(m.normalized_surface.as_str());
+            exprs.push(m.expression_json.clone());
+            pstats.push(m.parse_status);
+            rvers.push(m.resolver_version.as_str());
+            rstats.push(m.resolution_status);
+            tdids.push(m.target_document_id);
+            tvids.push(m.target_version_id);
+            scores.push(m.score);
+            skinds.push(m.score_kind);
+            sdates.push(m.source_date);
+        }
+        self.client
+            .execute(
+                "INSERT INTO reference_mention(
+                    mention_id, source_unit_id, start_byte, end_byte, raw_surface,
+                    normalized_surface, expression_json, parse_status, resolver_version,
+                    resolution_status, target_document_id, target_version_id,
+                    score, score_kind, decision_record_id, source_date
+                )
+                SELECT mid, suid, sb, eb, rs, ns, ej, ps, rv, rstat, tdid, tvid, sc, sk, NULL::text, sd
+                FROM UNNEST(
+                    $1::uuid[], $2::uuid[], $3::bigint[], $4::bigint[], $5::text[],
+                    $6::text[], $7::jsonb[], $8::text[], $9::text[], $10::text[],
+                    $11::uuid[], $12::uuid[], $13::double precision[], $14::text[], $15::date[]
+                ) AS t(mid, suid, sb, eb, rs, ns, ej, ps, rv, rstat, tdid, tvid, sc, sk, sd)
+                ON CONFLICT (mention_id) DO UPDATE SET
+                    resolution_status = EXCLUDED.resolution_status,
+                    target_document_id = EXCLUDED.target_document_id,
+                    target_version_id = EXCLUDED.target_version_id,
+                    score = EXCLUDED.score,
+                    score_kind = EXCLUDED.score_kind,
+                    decision_record_id = EXCLUDED.decision_record_id",
+                &[
+                    &ids,
+                    &unit_ids,
+                    &starts,
+                    &ends,
+                    &raws,
+                    &norms,
+                    &exprs,
+                    &pstats,
+                    &rvers,
+                    &rstats,
+                    &tdids,
+                    &tvids,
+                    &scores,
+                    &skinds,
+                    &sdates,
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn flush_review_items(&self, items: &[ReviewItem]) -> Result<(), PgStoreError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut item_ids = Vec::with_capacity(items.len());
+        let mut item_kinds = Vec::with_capacity(items.len());
+        let mut mention_ids = Vec::with_capacity(items.len());
+        let mut states = Vec::with_capacity(items.len());
+        let mut priorities = Vec::with_capacity(items.len());
+        let mut digests = Vec::with_capacity(items.len());
+        let mut created_ats = Vec::with_capacity(items.len());
+        for item in items {
+            item_ids.push(item.item_id.as_str());
+            item_kinds.push(item.item_kind.as_str());
+            mention_ids.push(item.mention_id.0);
+            states.push(item.state.as_str());
+            priorities.push(item.priority);
+            digests.push(item.input_digest.as_str());
+            created_ats.push(
+                DateTime::parse_from_rfc3339(&item.created_at)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+            );
+        }
+        self.client
+            .execute(
+                "INSERT INTO review_item(
+                    item_id, item_kind, mention_id, state, priority, input_digest, created_at
+                )
+                SELECT iid, ik, mid, st, pr, dig, ca
+                FROM UNNEST(
+                    $1::text[], $2::text[], $3::uuid[], $4::text[],
+                    $5::double precision[], $6::text[], $7::timestamptz[]
+                ) AS t(iid, ik, mid, st, pr, dig, ca)
+                ON CONFLICT (item_id) DO NOTHING",
+                &[
+                    &item_ids,
+                    &item_kinds,
+                    &mention_ids,
+                    &states,
+                    &priorities,
+                    &digests,
+                    &created_ats,
+                ],
+            )
+            .await?;
+        Ok(())
     }
 
     async fn scalar_count(&self, sql: &str) -> Result<i64, PgStoreError> {
@@ -1494,6 +1787,24 @@ impl PostgresStore {
         let row = self.client.query_one(sql, &[&param]).await?;
         Ok(row.get(0))
     }
+}
+
+struct MentionBatchRow {
+    mention_id: Uuid,
+    source_unit_id: Uuid,
+    start_byte: i64,
+    end_byte: i64,
+    raw_surface: String,
+    normalized_surface: String,
+    expression_json: serde_json::Value,
+    parse_status: &'static str,
+    resolver_version: String,
+    resolution_status: &'static str,
+    target_document_id: Option<Uuid>,
+    target_version_id: Option<Uuid>,
+    score: Option<f64>,
+    score_kind: Option<&'static str>,
+    source_date: Option<NaiveDate>,
 }
 
 fn row_to_document(r: &Row) -> Result<LegalDocument, PgStoreError> {

@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub mod google_decider;
 pub mod iap;
 pub mod mcp;
 pub mod routes_dossiers;
@@ -105,6 +106,7 @@ pub struct AuthIdentity {
 pub struct AppState {
     pub store: AppStore,
     pub embedder: Option<Arc<dyn Embedder>>,
+    pub decider: Option<Arc<dyn frenchadmin_decider::HostedJevAdapter>>,
     auth_token: Option<Arc<str>>,
     rbac: RbacTokens,
     iap: Option<iap::IapVerifier>,
@@ -123,6 +125,7 @@ impl AppState {
         Self {
             store,
             embedder: None,
+            decider: None,
             auth_token: auth_token.map(Arc::from),
             rbac: RbacTokens::default(),
             iap: None,
@@ -131,6 +134,14 @@ impl AppState {
 
     pub fn with_embedder(mut self, embedder: Option<Arc<dyn Embedder>>) -> Self {
         self.embedder = embedder;
+        self
+    }
+
+    pub fn with_decider(
+        mut self,
+        decider: Option<Arc<dyn frenchadmin_decider::HostedJevAdapter>>,
+    ) -> Self {
+        self.decider = decider;
         self
     }
 
@@ -171,6 +182,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/reviews", get(routes_v1::list_reviews))
         .route("/api/v1/reviews/{item_id}", post(routes_v1::submit_review))
         .route("/api/v1/decisions/{id}", get(routes_v1::get_decision))
+        .route(
+            "/api/v1/decisions/public-ingest",
+            post(decision_public_ingest),
+        )
         .route("/api/v1/documents/{corpus}/{source_id}", get(document))
         .route(
             "/api/v1/documents/{corpus}/{source_id}/versions",
@@ -310,7 +325,9 @@ fn required_role(method: &axum::http::Method, path: &str) -> Role {
     } else if matches!(
         method,
         &axum::http::Method::POST | &axum::http::Method::DELETE
-    ) && (path.starts_with("/api/v1/reviews/") || path.starts_with("/api/v1/watchlists"))
+    ) && (path.starts_with("/api/v1/reviews/")
+        || path.starts_with("/api/v1/watchlists")
+        || path == "/api/v1/decisions/public-ingest")
     {
         Role::Reviewer
     } else {
@@ -460,12 +477,15 @@ pub async fn serve_app_store(
     let backend = store.backend_name();
     let iap_verifier = iap::IapVerifier::from_env();
     let rbac = RbacTokens::from_env();
+    let decider: Option<Arc<dyn frenchadmin_decider::HostedJevAdapter>> =
+        google_decider::GoogleDecisionAdapter::from_env().map(|d| Arc::new(d) as _);
     tracing::info!(
         %addr,
         backend,
         authenticated = auth_token.is_some() || rbac.is_enabled(),
         iap_enabled = iap_verifier.is_some(),
         hybrid_embedder = embedder.is_some(),
+        google_decider = decider.is_some(),
         "serving frenchadmin API"
     );
     axum::serve(
@@ -473,6 +493,7 @@ pub async fn serve_app_store(
         router(
             AppState::from_app_store(store, auth_token)
                 .with_embedder(embedder)
+                .with_decider(decider)
                 .with_rbac(rbac)
                 .with_iap(iap_verifier),
         ),
@@ -494,7 +515,122 @@ async fn auth_me(
         "email": identity.email,
         "method": identity.method,
         "backend": state.store.backend_name(),
+        "google_decider_enabled": state.decider.is_some(),
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PublicIngestDecisionPayload {
+    task: frenchadmin_decider::DecisionTask,
+    state_text: String,
+    public_corpus_only: bool,
+    allow_hosted_public_ingest: bool,
+    kind: frenchadmin_decider::DecisionKind,
+    prompt: String,
+    #[serde(default)]
+    candidates: Vec<frenchadmin_decider::DecisionCandidate>,
+    #[serde(default)]
+    source_date: Option<String>,
+    #[serde(default)]
+    corpus_snapshot: Option<String>,
+}
+
+async fn decision_public_ingest(
+    State(state): State<AppState>,
+    Json(payload): Json<PublicIngestDecisionPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let Some(decider) = state.decider.clone() else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DECIDER_NOT_CONFIGURED",
+            "hosted Google Decision API is not enabled (set FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2)",
+        ));
+    };
+    let decision_id = format!("dec-{}", Uuid::new_v4());
+    let req = frenchadmin_decider::DecisionRequest {
+        decision_id: decision_id.clone(),
+        state: frenchadmin_decider::DecisionState {
+            text: payload.state_text,
+            corpus_snapshot: payload.corpus_snapshot,
+            source_date: payload.source_date,
+            public_corpus_only: payload.public_corpus_only,
+        },
+        question: frenchadmin_decider::DecisionQuestion {
+            kind: payload.kind,
+            prompt: payload.prompt,
+            schema_digest: "public-ingest-v1".to_owned(),
+        },
+        candidates: payload.candidates,
+        model_policy: frenchadmin_decider::ModelPolicy {
+            policy_version: "v1".to_owned(),
+            backend_digest: decider.backend_id().to_owned(),
+            timeout_ms: 5000,
+            allow_hosted_public_ingest: payload.allow_hosted_public_ingest,
+        },
+    };
+    let sealed = frenchadmin_decider::PublicIngestDecisionRequest::try_new(req).map_err(|e| {
+        ApiError::new(
+            StatusCode::FORBIDDEN,
+            "PRIVACY_POLICY_REJECTED",
+            e.to_string(),
+        )
+    })?;
+    let started = std::time::Instant::now();
+    let sealed_clone = sealed.clone();
+    let decider_clone = decider.clone();
+    let wire_res =
+        tokio::task::spawn_blocking(move || decider_clone.invoke_public_ingest(&sealed_clone))
+            .await
+            .map_err(|e| ApiError::internal("TASK_JOIN_ERROR", e.to_string()))?
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::BAD_GATEWAY,
+                    "DECIDER_UPSTREAM_ERROR",
+                    e.to_string(),
+                )
+            })?;
+    let wire_req = frenchadmin_decider::JevWireRequest {
+        decision_id: sealed.inner().decision_id.clone(),
+        state_text: sealed.inner().state.text.clone(),
+        question: sealed.inner().question.clone(),
+        candidates: sealed.inner().candidates.clone(),
+    };
+    let result = frenchadmin_decider::validate_wire_response(&wire_req, wire_res)
+        .map_err(|e| ApiError::bad_request("INVALID_DECIDER_RESPONSE", e.to_string()))?;
+    let input_digest =
+        frenchadmin_domain::Sha256Digest::of_bytes(sealed.inner().state.text.as_bytes()).to_hex();
+    let candidate_digest = frenchadmin_domain::Sha256Digest::of_bytes(
+        serde_json::to_string(&sealed.inner().candidates)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .to_hex();
+    let record = frenchadmin_decider::DecisionRecord {
+        decision_id: decision_id.clone(),
+        task: payload.task,
+        backend_id: decider.backend_id().to_owned(),
+        backend_version: "v1".to_owned(),
+        protocol_version: decider.protocol_revision().to_owned(),
+        input_digest,
+        candidate_digest,
+        result_json: serde_json::to_value(&result).unwrap_or(Value::Null),
+        outcome: "evaluated".to_owned(),
+        abstain_reason: None,
+        threshold: None,
+        calibration_id: None,
+        policy_version: "v1".to_owned(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        duration_ms: started.elapsed().as_millis() as u64,
+        cache_scope: frenchadmin_decider::CacheScope::PublicIngest,
+    };
+    state.store.put_decision_record(record.clone()).await?;
+    Ok(Json(json!({
+        "decision_id": decision_id,
+        "backend": decider.backend_id(),
+        "protocol_version": decider.protocol_revision(),
+        "duration_ms": record.duration_ms,
+        "result": result,
+    })))
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<Value> {
