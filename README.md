@@ -643,12 +643,12 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 
 | Component | Name / URL | Details |
 |---|---|---|
-| **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 (`allUsers` edge invoker; strict Bearer RBAC enforced inside `frenchadmin`) |
+| **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
-| **Cloud Run Service** | `frenchadmin-api` | `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), read-only GCS FUSE mount at `/models`, TCP `startupProbe` on `8080` |
+| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00004-xfz`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), read-only GCS FUSE mount at `/models`, TCP `startupProbe` on `8080`, `iap-enabled: true` |
 | **Cloud Run Job** | `frenchadmin-init` | One-shot `pgvector` + schema **v6** migration job |
 | **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
-| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:c794f56` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
+| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:de01dce` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
 | **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`, SHA-256 verified offline) |
 | **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, bucket `roles/storage.objectAdmin` |
 | **Secrets** | Secret Manager (`crmhotep-482020`) | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
@@ -702,12 +702,13 @@ unset READER_TOKEN REVIEWER_TOKEN ADMIN_TOKEN
 
 ### How to Access the Embedded Web UI
 
-Because strict RBAC gates `GET /` as well as `/api/v1/*`, opening `$FA_URL/` directly in a plain browser returns `401 Unauthorized`. Use one of two workflows:
+Direct Cloud Run **Identity-Aware Proxy (IAP)** protects `https://frenchadmin-api-349772428000.us-west1.run.app/`:
 
-1. **Header-injecting proxy or browser extension (zero infrastructure change):** inject `Authorization: Bearer <token>` on requests to `frenchadmin-api-349772428000.us-west1.run.app`, open `$FA_URL/`, and optionally paste the same token into the UI's session-only token input (`sessionStorage`).
-2. **Managed browser login (optional future step):** put Identity-Aware Proxy (IAP) / an HTTPS Load Balancer or Caddy proxy in front of `frenchadmin-api` so users authenticate via SSO without manual headers.
+1. **Browser Google SSO (default):** Open `$FA_URL/` in a browser and sign in with an allowlisted Google account (`roles/iap.httpsResourceAccessor` + `FRENCHADMIN_IAP_{ADMINS,REVIEWERS,READERS}`). After redirect, the embedded UI calls `GET /api/v1/auth/me` and displays `Google SSO : <email> (<role>)` with no Bearer token pasting needed.
+2. **Manage allowlists:** Re-run [deploy/enable_iap.sh](deploy/enable_iap.sh) with updated `--admins`, `--reviewers`, and `--readers` lists (uses `^;^` env var delimiter so comma-separated emails are preserved).
+3. **Note for CLI `curl`:** Unauthenticated requests are intercepted by the IAP edge (`302` to `accounts.google.com`). When testing with Bearer tokens directly, note that `allUsers` invoker has been removed in favor of IAP.
 
-> **Important Cloud Run quirk:** Google Front End reserves paths ending in `/healthz` on `*.run.app` URLs and returns `404`. Always use `GET /readyz` (with a Bearer token) for health checks on the default Cloud Run URL.
+> **Important Cloud Run quirk:** Google Front End reserves paths ending in `/healthz` on `*.run.app` URLs and returns `404`. Always use `GET /readyz` or `GET /api/v1/auth/me` for health verification on the default Cloud Run URL.
 
 ### Direct PostgreSQL Access (Admin / Debugging Only)
 
@@ -733,8 +734,10 @@ gcloud builds submit . \
   --config=cloudbuild.yaml \
   --substitutions="_REGION=us-west1,_REPO=frenchadmin,_TAG=${TAG}"
 
-# 2. Update image tag in deploy/service.yaml and deploy
-gcloud run services replace deploy/service.yaml \
+# 2. Update the live service image WITHOUT wiping IAP settings or FRENCHADMIN_IAP_* env vars
+#    (If using `gcloud run services replace deploy/service.yaml`, re-run ./deploy/enable_iap.sh afterwards.)
+gcloud run services update frenchadmin-api \
+  --image="us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:${TAG}" \
   --project=crmhotep-482020 --region=us-west1
 
 # 3. Tail runtime logs
@@ -743,7 +746,7 @@ gcloud logging read \
   --project=crmhotep-482020 --limit=40 --order=desc \
   --format='value(timestamp,labels.container_name,textPayload)'
 
-# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00002-nf8)
+# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00004-xfz)
 gcloud run revisions list --service=frenchadmin-api --project=crmhotep-482020 --region=us-west1
 gcloud run services update-traffic frenchadmin-api \
   --to-revisions=<PREV_REVISION>=100 --project=crmhotep-482020 --region=us-west1

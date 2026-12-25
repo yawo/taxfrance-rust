@@ -1,3 +1,7 @@
+# Base Cloud Run service template. NOTE: Live IAP enablement and FRENCHADMIN_IAP_*
+# email allowlists are managed via ./deploy/enable_iap.sh. For routine image rollouts,
+# prefer `gcloud run services update frenchadmin-api --image=...` so IAP settings are
+# preserved (or re-run ./deploy/enable_iap.sh after `gcloud run services replace`).
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
@@ -20,7 +24,7 @@ spec:
       timeoutSeconds: 300
       containers:
         - name: frenchadmin
-          image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:c794f56
+          image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:de01dce
           ports:
             - name: http1
               containerPort: 8080

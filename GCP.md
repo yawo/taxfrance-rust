@@ -2,7 +2,7 @@
 
 This document is the deployment plan, architecture spec, and execution runbook for deploying the FrenchAdmin Rust runtime (`crates/cli` → `frenchadmin` binary, schema **v6**, `profile = "prod"`) to **Google Cloud Platform (GCP)**.
 
-> **Status:** **DEPLOYED & VERIFIED** on `2026-12-25` in project `crmhotep-482020`, region `us-west1` (existing `ohada-pg`, `ohada-api`, and `xfactur` untouched). See [Section 12](#12-live-deployment-record-2026-12-25) for live URLs, resource names, verified checks, and operational gotchas discovered during rollout.
+> **Status:** **DEPLOYED & VERIFIED** on `2026-12-25` in project `crmhotep-482020`, region `us-west1` (existing `ohada-pg`, `ohada-api`, and `xfactur` untouched). Direct Cloud Run **IAP Google Auth** (`ES256` JWT verification + email-to-role allowlists) is enabled on revision `frenchadmin-api-00004-xfz` (`:de01dce`). See [Section 12](#12-live-deployment-record-2026-12-25) for live URLs, resource names, verified checks, and operational gotchas discovered during rollout.
 
 > [!WARNING]
 > **Data-residency note:** Deployed to `us-west1` (Oregon, USA) per user selection. For real French client *dossiers* or *notes cabinet* subject to GDPR, consider migrating the service, Cloud SQL instance, and GCS bucket to an EU region (`europe-west9` Paris or `europe-west1` Belgium).
@@ -368,7 +368,7 @@ If Option B is selected:
 2. **Region:** `us-west1`.
 3. **Architecture:** **Option A** — Cloud Run + Cloud SQL PG 17 (`pgvector`, `enterprise`, `db-g1-small`) + Cloud SQL Auth Proxy v2 sidecar.
 4. **Search / embedding mode:** **Hybrid BGE-M3 ONNX INT8** enabled (`gs://crmhotep-482020-frenchadmin-data/models/bge-m3-onnx-int8/` mounted read-only at `/models`).
-5. **Access & UI exposure:** HTTPS ingress (`allUsers` invoker on Cloud Run edge) with strict Bearer RBAC tokens enforced inside `frenchadmin` (exempting nothing; TCP `startupProbe` on `8080`).
+5. **Access & UI exposure:** Direct Cloud Run **Identity-Aware Proxy (IAP)** enabled (`allUsers` removed; only `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` holds `roles/run.invoker`), with cryptographic `ES256` `x-goog-iap-jwt-assertion` verification + email-to-role allowlists inside `frenchadmin` (Bearer RBAC tokens remain supported for CLI/API coexistence; TCP `startupProbe` on `8080`).
 
 ---
 
@@ -379,12 +379,15 @@ If Option B is selected:
 | Resource | Value |
 |---|---|
 | Cloud Run Service | `frenchadmin-api` (`https://frenchadmin-api-349772428000.us-west1.run.app`, alt `https://frenchadmin-api-hsultfyvsq-uw.a.run.app`) |
+| Active Revision | `frenchadmin-api-00004-xfz` (100% traffic, `run.googleapis.com/iap-enabled: 'true'`) |
 | Cloud Run Job | `frenchadmin-init` (schema **v6** + `pgvector` migration, succeeded) |
 | Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks) |
 | Cloud SQL Connection | `crmhotep-482020:us-west1:frenchadmin-pg` (accessed strictly via Auth Proxy v2 sidecar on `127.0.0.1:5432`) |
-| Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:c794f56` (`:latest`) |
-| Cloud Build | `452fb322-dd51-4456-82f0-cda3cc8aa8ea` (`global` pool, `E2_HIGHCPU_8`, **3m48s**, `SUCCESS`) |
+| Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:de01dce` (`:latest`; prior `:c794f56` / `frenchadmin-api-00002-nf8`) |
+| Cloud Build | `3485874d-6ef8-4b72-8f7c-3770dde59949` (`global` pool, `E2_HIGHCPU_8`, **3m34s**, `SUCCESS`; prior `452fb322-dd51-4456-82f0-cda3cc8aa8ea`) |
 | Service Account | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` (`roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, bucket `roles/storage.objectAdmin`) |
+| Cloud Run Invoker | `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` only (`allUsers` removed) |
+| IAP Audience | `/projects/349772428000/locations/us-west1/services/frenchadmin-api` (`roles/iap.httpsResourceAccessor` bound to the 6 allowlisted Google accounts) |
 | GCS Bucket | `gs://crmhotep-482020-frenchadmin-data` (versioned, uniform access, public access prevention) |
 | ONNX Model in GCS | `models/bge-m3-onnx-int8/` (`587,041,295` bytes / `559.85 MiB`; SHA-256 verified offline before upload) |
 | Secret Manager | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
@@ -399,6 +402,18 @@ If Option B is selected:
 - [deploy/init-job.yaml](deploy/init-job.yaml) (Cloud Run Job for schema v6 migration)
 
 ### Verified Live Smoke Checks
+
+**IAP Edge & Revision (`:de01dce`, `frenchadmin-api-00004-xfz`):**
+
+| Check | Expected | Result |
+|---|---|---|
+| Unauthenticated `GET /` | `302` to Google OAuth / `401` | `302` to `accounts.google.com/o/oauth2/v2/auth` (`x-goog-iap-generated-response: true`, `Invalid IAP credentials: empty token`) |
+| Unauthenticated `GET /api/v1/auth/me` | `302` to Google OAuth / `401` | `302` to `accounts.google.com/o/oauth2/v2/auth` (`x-goog-iap-generated-response: true`) |
+| Cloud Run IAM `roles/run.invoker` | IAP service agent only | `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` only (`allUsers` removed) |
+| Startup log | PG + RBAC + IAP + ONNX | `backend="postgres" authenticated=true iap_enabled=true hybrid_embedder=true` |
+| `FRENCHADMIN_IAP_*` env vars | Intact comma-separated lists | Verified exact audience + 4 admins, 1 reviewer, 1 reader |
+
+**App RBAC Matrix (prior revision `:c794f56`, pre-IAP edge; same RBAC code):**
 
 | Check | Expected | Result |
 |---|---|---|
@@ -428,10 +443,11 @@ If Option B is selected:
 ### Next Operational Steps (Not Yet Executed)
 
 1. **Ingest & embed data:** Run a Cloud Run Job (mirroring `deploy/init-job.yaml`, with `2 vCPU / 4 GiB` + `/models` GCS FUSE mount) for `fetch` → `ingest --sha256 ... --allow-partial` → `crossref-index` → `embed --model-dir /models --activate` so `/api/v1/search` switches from `lexical_fts` to `hybrid_rrf`.
-2. **Browser UI access:** Since `GET /` requires a Bearer token under strict RBAC, use a browser extension/proxy injecting `Authorization: Bearer <token>` or front `frenchadmin-api` with IAP / Caddy if interactive browser login is needed without headers.
-3. **Alerts & billing budget:** Configure a GCP Billing Budget alert and Cloud Monitoring alerts on `5xx`, Cloud SQL CPU/disk, and sync job failures.
-4. **Optional EU migration:** If storing real GDPR-regulated French client tax dossiers, redeploy into `europe-west9` (Paris) or `europe-west1` (Belgium).
-5. **Retrieve tokens locally when needed** (never commit or paste into logs):
+2. **Browser UI access (IAP enabled):** Open `https://frenchadmin-api-349772428000.us-west1.run.app/` directly in a browser and sign in with an allowlisted Google account; the UI calls `GET /api/v1/auth/me` and shows `Google SSO : <email> (<role>)`. *(Pending manual browser check: confirm the Google-managed OAuth consent screen works cleanly for this project outside a Workspace Organization; if prompted, initialize IAP once in Cloud Console → Cloud Run → Security.)*
+3. **Rolling future image updates without wiping IAP:** Prefer `gcloud run services update frenchadmin-api --image="us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:${TAG}" --project=crmhotep-482020 --region=us-west1` (running `gcloud run services replace deploy/service.yaml` overwrites `iap-enabled` and `FRENCHADMIN_IAP_*` env vars unless re-applied via [deploy/enable_iap.sh](deploy/enable_iap.sh)).
+4. **Alerts & billing budget:** Configure a GCP Billing Budget alert and Cloud Monitoring alerts on `5xx`, Cloud SQL CPU/disk, and sync job failures.
+5. **Optional EU migration:** If storing real GDPR-regulated French client tax dossiers, redeploy into `europe-west9` (Paris) or `europe-west1` (Belgium).
+6. **Retrieve tokens locally when needed** (never commit or paste into logs):
    ```bash
    gcloud secrets versions access latest --secret=frenchadmin-token-reader --project=crmhotep-482020
    gcloud secrets versions access latest --secret=frenchadmin-token-reviewer --project=crmhotep-482020
