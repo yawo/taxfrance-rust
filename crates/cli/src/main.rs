@@ -362,6 +362,26 @@ struct SyncArgs {
 
 #[derive(Debug, clap::Args)]
 struct EmbedArgs {
+    /// Embedding provider: `onnx` (local default) or `vertex` (opt-in Google Cloud Vertex AI).
+    #[arg(long, env = "FRENCHADMIN_EMBED_PROVIDER", default_value = "onnx")]
+    embed_provider: String,
+    /// GCP project ID for `--embed-provider vertex`.
+    #[arg(long, env = "FRENCHADMIN_VERTEX_PROJECT")]
+    vertex_project: Option<String>,
+    /// GCP region for `--embed-provider vertex`.
+    #[arg(
+        long,
+        env = "FRENCHADMIN_VERTEX_LOCATION",
+        default_value = frenchadmin_server::vertex_embed::DEFAULT_VERTEX_LOCATION
+    )]
+    vertex_location: String,
+    /// Vertex AI embedding model name for `--embed-provider vertex`.
+    #[arg(
+        long,
+        env = "FRENCHADMIN_VERTEX_MODEL",
+        default_value = frenchadmin_server::vertex_embed::DEFAULT_VERTEX_MODEL
+    )]
+    vertex_model: String,
     /// Directory containing `model_quantized.onnx` and `tokenizer.json`.
     #[arg(long)]
     model_dir: Option<PathBuf>,
@@ -371,9 +391,9 @@ struct EmbedArgs {
     /// Explicit path to tokenizer.json file (overrides --model-dir).
     #[arg(long)]
     tokenizer: Option<PathBuf>,
-    /// Embedding space identifier.
-    #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
-    space_id: String,
+    /// Embedding space identifier (defaults per provider).
+    #[arg(long)]
+    space_id: Option<String>,
     /// Model name recorded in embedding_space metadata.
     #[arg(long, default_value = "gpahal/bge-m3-onnx-int8")]
     model_name: String,
@@ -568,6 +588,26 @@ struct ServeArgs {
     /// Permit a non-loopback bind. Disabled by default for privacy.
     #[arg(long)]
     allow_remote: bool,
+    /// Embedding provider: `onnx` (local default) or `vertex` (opt-in Google Cloud Vertex AI).
+    #[arg(long, env = "FRENCHADMIN_EMBED_PROVIDER", default_value = "onnx")]
+    embed_provider: String,
+    /// GCP project ID for `--embed-provider vertex`.
+    #[arg(long, env = "FRENCHADMIN_VERTEX_PROJECT")]
+    vertex_project: Option<String>,
+    /// GCP region for `--embed-provider vertex`.
+    #[arg(
+        long,
+        env = "FRENCHADMIN_VERTEX_LOCATION",
+        default_value = frenchadmin_server::vertex_embed::DEFAULT_VERTEX_LOCATION
+    )]
+    vertex_location: String,
+    /// Vertex AI embedding model name for `--embed-provider vertex`.
+    #[arg(
+        long,
+        env = "FRENCHADMIN_VERTEX_MODEL",
+        default_value = frenchadmin_server::vertex_embed::DEFAULT_VERTEX_MODEL
+    )]
+    vertex_model: String,
     /// Optional directory containing `model_quantized.onnx` and `tokenizer.json` to enable hybrid RRF search.
     #[arg(long)]
     model_dir: Option<PathBuf>,
@@ -577,9 +617,9 @@ struct ServeArgs {
     /// Optional explicit path to tokenizer.json file.
     #[arg(long)]
     tokenizer: Option<PathBuf>,
-    /// Embedding space ID matching the active space in the database.
-    #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
-    space_id: String,
+    /// Embedding space ID matching the active space in the database (defaults per provider).
+    #[arg(long)]
+    space_id: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1152,39 +1192,116 @@ async fn run() -> Result<()> {
                 None
             };
             let store = open_app_store(&config, &db).await?;
-            let embedder = load_optional_embedder(
-                args.model_dir.as_deref(),
-                args.model.as_deref(),
-                args.tokenizer.as_deref(),
-                &args.space_id,
-                "gpahal/bge-m3-onnx-int8",
-                "2b34e84df040034d4b9eabb62383a87c18955822",
-                None,
-                None,
-            )?;
+            let embedder: Option<std::sync::Arc<dyn frenchadmin_retrieval::Embedder>> = match args
+                .embed_provider
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "vertex" => {
+                    let project = args
+                            .vertex_project
+                            .clone()
+                            .or_else(|| std::env::var("GOOGLE_CLOUD_PROJECT").ok())
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "--vertex-project (or FRENCHADMIN_VERTEX_PROJECT) is required for --embed-provider vertex"
+                                )
+                            })?;
+                    let space_id = args.space_id.clone().unwrap_or_else(|| {
+                        frenchadmin_server::vertex_embed::DEFAULT_VERTEX_SPACE_ID.to_owned()
+                    });
+                    let vcfg = frenchadmin_server::vertex_embed::VertexEmbedConfig::new(
+                        project,
+                        &args.vertex_location,
+                        &args.vertex_model,
+                        space_id,
+                        frenchadmin_parser::M0_CHUNKER_VERSION,
+                    )
+                    .map_err(|e| anyhow::anyhow!("invalid Vertex embed config: {e}"))?;
+                    Some(std::sync::Arc::new(
+                        frenchadmin_server::vertex_embed::VertexEmbedder::new(vcfg),
+                    ))
+                }
+                "onnx" => {
+                    let space_id = args
+                        .space_id
+                        .clone()
+                        .unwrap_or_else(|| "bge-m3-onnx-int8-ort2".to_owned());
+                    load_optional_embedder(
+                        args.model_dir.as_deref(),
+                        args.model.as_deref(),
+                        args.tokenizer.as_deref(),
+                        &space_id,
+                        "gpahal/bge-m3-onnx-int8",
+                        "2b34e84df040034d4b9eabb62383a87c18955822",
+                        None,
+                        None,
+                    )?
+                }
+                other => bail!("unknown --embed-provider {other:?}; expected `onnx` or `vertex`"),
+            };
             frenchadmin_server::serve_app_store(store, addr, auth_token, embedder).await?;
         }
         Command::Embed(args) => {
             let store = open_app_store(&config, &db).await?;
-            let (model_path, tokenizer_path) = resolve_model_paths(
-                args.model_dir.as_deref(),
-                args.model.as_deref(),
-                args.tokenizer.as_deref(),
-            )?;
-            let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
-                space_id: args.space_id.clone(),
-                model_name: args.model_name,
-                model_revision: args.model_revision,
-                model_path,
-                tokenizer_path,
-                expected_model_sha256: args.expected_model_sha256,
-                expected_tokenizer_sha256: args.expected_tokenizer_sha256,
-                chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
-                max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
-            };
-            let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
-                .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
-            let mut space = frenchadmin_retrieval::Embedder::space(&embedder).clone();
+            let (space_id, embedder): (String, Box<dyn frenchadmin_retrieval::Embedder>) =
+                match args.embed_provider.to_ascii_lowercase().as_str() {
+                    "vertex" => {
+                        let project = args
+                            .vertex_project
+                            .clone()
+                            .or_else(|| std::env::var("GOOGLE_CLOUD_PROJECT").ok())
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "--vertex-project (or FRENCHADMIN_VERTEX_PROJECT) is required for --embed-provider vertex"
+                                )
+                            })?;
+                        let space_id = args.space_id.clone().unwrap_or_else(|| {
+                            frenchadmin_server::vertex_embed::DEFAULT_VERTEX_SPACE_ID.to_owned()
+                        });
+                        let vcfg = frenchadmin_server::vertex_embed::VertexEmbedConfig::new(
+                            project,
+                            &args.vertex_location,
+                            &args.vertex_model,
+                            space_id.clone(),
+                            frenchadmin_parser::M0_CHUNKER_VERSION,
+                        )
+                        .map_err(|e| anyhow::anyhow!("invalid Vertex embed config: {e}"))?;
+                        (
+                            space_id,
+                            Box::new(frenchadmin_server::vertex_embed::VertexEmbedder::new(vcfg)),
+                        )
+                    }
+                    "onnx" => {
+                        let space_id = args
+                            .space_id
+                            .clone()
+                            .unwrap_or_else(|| "bge-m3-onnx-int8-ort2".to_owned());
+                        let (model_path, tokenizer_path) = resolve_model_paths(
+                            args.model_dir.as_deref(),
+                            args.model.as_deref(),
+                            args.tokenizer.as_deref(),
+                        )?;
+                        let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
+                            space_id: space_id.clone(),
+                            model_name: args.model_name,
+                            model_revision: args.model_revision,
+                            model_path,
+                            tokenizer_path,
+                            expected_model_sha256: args.expected_model_sha256,
+                            expected_tokenizer_sha256: args.expected_tokenizer_sha256,
+                            chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
+                            max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
+                        };
+                        let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
+                            .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
+                        (space_id, Box::new(embedder))
+                    }
+                    other => {
+                        bail!("unknown --embed-provider {other:?}; expected `onnx` or `vertex`")
+                    }
+                };
+            let mut space = embedder.space().clone();
             space.state = frenchadmin_retrieval::EmbeddingSpaceState::Building;
             store.put_embedding_space(&space).await?;
 
@@ -1200,7 +1317,7 @@ async fn run() -> Result<()> {
                     break;
                 }
                 let fetch = remaining.map_or(batch_size, |r| r.min(batch_size));
-                let chunks = store.list_unembedded_chunks(&args.space_id, fetch).await?;
+                let chunks = store.list_unembedded_chunks(&space_id, fetch).await?;
                 if chunks.is_empty() {
                     break;
                 }
@@ -1218,7 +1335,8 @@ async fn run() -> Result<()> {
                         })
                     })
                     .collect();
-                let outputs = frenchadmin_retrieval::Embedder::embed(&embedder, &inputs)
+                let outputs = embedder
+                    .embed(&inputs)
                     .map_err(|e| anyhow::anyhow!("embedding batch failed: {e}"))?;
                 let bundle: Vec<frenchadmin_store_sqlite::extensions::EmbeddingBundleItem> =
                     outputs
@@ -1229,12 +1347,12 @@ async fn run() -> Result<()> {
                         })
                         .collect();
                 let batch_len = bundle.len();
-                store.put_embedding_batch(&args.space_id, bundle).await?;
+                store.put_embedding_batch(&space_id, bundle).await?;
                 embedded_total += batch_len;
                 tracing::info!(embedded_total, batch_len, "embedded chunk batch");
             }
 
-            let unembedded_left = store.list_unembedded_chunks(&args.space_id, 1).await?.len();
+            let unembedded_left = store.list_unembedded_chunks(&space_id, 1).await?.len();
             let final_state = if args.activate && unembedded_left == 0 {
                 frenchadmin_retrieval::EmbeddingSpaceState::Active
             } else if unembedded_left == 0 {
@@ -1243,14 +1361,14 @@ async fn run() -> Result<()> {
                 frenchadmin_retrieval::EmbeddingSpaceState::Building
             };
             store
-                .set_embedding_space_state(&args.space_id, final_state)
+                .set_embedding_space_state(&space_id, final_state)
                 .await?;
-            let total_vectors = store.chunk_vector_count(&args.space_id).await?;
-            let total_sparse = store.chunk_sparse_term_count(&args.space_id).await?;
+            let total_vectors = store.chunk_vector_count(&space_id).await?;
+            let total_sparse = store.chunk_sparse_term_count(&space_id).await?;
             let elapsed_ms = started.elapsed().as_millis() as u64;
             let report = json!({
                 "backend": store.backend_name(),
-                "space_id": args.space_id,
+                "space_id": space_id,
                 "state": final_state.as_str(),
                 "embedded_this_run": embedded_total,
                 "sparse_terms_this_run": sparse_terms_total,
@@ -1269,7 +1387,7 @@ async fn run() -> Result<()> {
                 println!(
                     "embed complete ({}): space {} ({}) · +{} chunks · {} total vectors · {} sparse terms · {}ms",
                     store.backend_name(),
-                    args.space_id,
+                    space_id,
                     final_state.as_str(),
                     embedded_total,
                     total_vectors,

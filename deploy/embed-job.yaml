@@ -1,0 +1,72 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: frenchadmin-embed
+  annotations:
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/container-dependencies: '{"frenchadmin":["cloud-sql-proxy"]}'
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
+          maxRetries: 1
+          timeoutSeconds: 1800
+          containers:
+            - name: frenchadmin
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:de01dce
+              args:
+                - embed
+                - --embed-provider
+                - vertex
+                - --vertex-project
+                - crmhotep-482020
+                - --vertex-location
+                - us-west1
+                - --vertex-model
+                - gemini-embedding-001
+                - --space-id
+                - vertex-gemini-embedding-001-1024
+                - --batch-size
+                - "16"
+                - --activate
+                - --json
+              env:
+                - name: FRENCHADMIN_POSTGRES_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: frenchadmin-pg-url
+                      key: latest
+                - name: RUST_LOG
+                  value: info
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+            - name: cloud-sql-proxy
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2
+              args:
+                - --structured-logs
+                - --port=5432
+                - --address=127.0.0.1
+                - --health-check
+                - --http-address=0.0.0.0
+                - --http-port=9090
+                - crmhotep-482020:us-west1:frenchadmin-pg
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              startupProbe:
+                httpGet:
+                  path: /readiness
+                  port: 9090
+                initialDelaySeconds: 1
+                periodSeconds: 2
+                timeoutSeconds: 2
+                failureThreshold: 30

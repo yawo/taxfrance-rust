@@ -18,9 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
 use frenchadmin_domain::{Corpus, LegalDocument, LegalVersion, TemporalSelection};
-use frenchadmin_retrieval::{
-    Embedder, EmbeddingInput, RankedHit, ScoreBreakdown, normalize_query, rrf_fuse,
-};
+use frenchadmin_retrieval::{Embedder, RankedHit, ScoreBreakdown, normalize_query, rrf_fuse};
 use frenchadmin_store_sqlite::{
     CorpusStatus, SearchApplicability, SearchHitRecord, SqliteStore, StoreError,
 };
@@ -34,6 +32,7 @@ pub mod routes_dossiers;
 pub mod routes_practitioner;
 pub mod routes_v1;
 pub mod store;
+pub mod vertex_embed;
 
 use crate::store::{AppStore, AppStoreError};
 
@@ -617,18 +616,12 @@ pub(crate) async fn run_hybrid_search_ext(
     {
         (Some(space), Some(embedder)) if embedder.space().space_id == space.space_id => {
             let q_text = raw_query.to_owned();
-            let emb_res = tokio::task::spawn_blocking(move || {
-                embedder.embed(&[EmbeddingInput {
-                    chunk_id: frenchadmin_domain::ChunkId(Uuid::nil()),
-                    text: q_text,
-                }])
-            })
-            .await
-            .map_err(|e| ApiError::internal("TASK_JOIN_ERROR", e.to_string()))?;
+            let emb_res = tokio::task::spawn_blocking(move || embedder.embed_query(&q_text))
+                .await
+                .map_err(|e| ApiError::internal("TASK_JOIN_ERROR", e.to_string()))?;
 
             match emb_res {
-                Ok(mut outs) if !outs.is_empty() => {
-                    let q_emb = outs.remove(0);
+                Ok(q_emb) => {
                     let d_hits = state
                         .store
                         .search_vectors_for_date(
@@ -638,15 +631,19 @@ pub(crate) async fn run_hybrid_search_ext(
                             facts_date,
                         )
                         .await?;
-                    let s_hits = state
-                        .store
-                        .search_sparse_for_date(
-                            space.space_id.clone(),
-                            q_emb.sparse,
-                            candidate_limit,
-                            facts_date,
-                        )
-                        .await?;
+                    let s_hits = if q_emb.sparse.is_empty() {
+                        Vec::new()
+                    } else {
+                        state
+                            .store
+                            .search_sparse_for_date(
+                                space.space_id.clone(),
+                                q_emb.sparse,
+                                candidate_limit,
+                                facts_date,
+                            )
+                            .await?
+                    };
                     let dense_r: Vec<RankedHit> = d_hits
                         .into_iter()
                         .map(|h| RankedHit {
@@ -662,12 +659,6 @@ pub(crate) async fn run_hybrid_search_ext(
                         })
                         .collect();
                     ("hybrid_rrf", Some(space.space_id), dense_r, sparse_r)
-                }
-                Ok(_) => {
-                    warnings.push(
-                        "embedder returned empty output; fell back to lexical FTS".to_owned(),
-                    );
-                    ("lexical_fts", None, Vec::new(), Vec::new())
                 }
                 Err(err) => {
                     warnings.push(format!(

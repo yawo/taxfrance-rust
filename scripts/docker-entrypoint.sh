@@ -7,7 +7,14 @@ umask 077
 PORT="${PORT:-8080}"
 ARTIFACT_DIR="${FRENCHADMIN_ARTIFACT_DIR:-/var/lib/frenchadmin/artifacts}"
 ALLOW_PARTIAL="${FRENCHADMIN_ALLOW_PARTIAL:-false}"
-SPACE_ID="${FRENCHADMIN_SPACE_ID:-bge-m3-onnx-int8-ort2}"
+EMBED_PROVIDER="${FRENCHADMIN_EMBED_PROVIDER:-onnx}"
+if [[ -n "${FRENCHADMIN_SPACE_ID:-}" ]]; then
+  SPACE_ID="$FRENCHADMIN_SPACE_ID"
+elif [[ "$EMBED_PROVIDER" == "vertex" ]]; then
+  SPACE_ID="vertex-gemini-embedding-001-1024"
+else
+  SPACE_ID="bge-m3-onnx-int8-ort2"
+fi
 MODEL_DIR="${FRENCHADMIN_MODEL_DIR:-}"
 MODE="${1:-serve}"
 
@@ -70,8 +77,8 @@ require_facts_date_for_applicability = true
 EOF
 
   shift || true
-  ARGS=(--config "$CFG" serve --addr "0.0.0.0:${PORT}" --allow-remote --space-id "$SPACE_ID")
-  if [[ -n "$MODEL_DIR" && -d "$MODEL_DIR" ]]; then
+  ARGS=(--config "$CFG" serve --addr "0.0.0.0:${PORT}" --allow-remote --embed-provider "$EMBED_PROVIDER" --space-id "$SPACE_ID")
+  if [[ "$EMBED_PROVIDER" != "vertex" && -n "$MODEL_DIR" && -d "$MODEL_DIR" ]]; then
     ARGS+=(--model-dir "$MODEL_DIR")
   fi
   exec /usr/local/bin/frenchadmin "${ARGS[@]}" "$@"

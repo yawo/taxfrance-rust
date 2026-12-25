@@ -69,10 +69,20 @@ pub struct EmbeddingOutput {
     pub sparse: Vec<(u32, f32)>,
 }
 
-/// Application port for local embedding runtimes (e.g. FastEmbed BGE-M3 ONNX).
+/// Application port for embedding runtimes (e.g. local BGE-M3 ONNX or opt-in Vertex AI).
 pub trait Embedder: Send + Sync {
     fn space(&self) -> &EmbeddingSpace;
     fn embed(&self, inputs: &[EmbeddingInput]) -> Result<Vec<EmbeddingOutput>, VectorError>;
+
+    /// Embed a search query. Backends that distinguish document vs query prompts
+    /// (such as Vertex AI `RETRIEVAL_QUERY`) may override this method.
+    fn embed_query(&self, query: &str) -> Result<EmbeddingOutput, VectorError> {
+        let mut outs = self.embed(&[EmbeddingInput {
+            chunk_id: ChunkId(uuid::Uuid::nil()),
+            text: query.to_owned(),
+        }])?;
+        outs.pop().ok_or(VectorError::EmptyVector)
+    }
 }
 
 /// Validate vector dimension and reject any NaN/Inf component.

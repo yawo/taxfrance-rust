@@ -1,0 +1,127 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: frenchadmin-ingest
+  annotations:
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/container-dependencies: '{"frenchadmin":["cloud-sql-proxy"]}'
+    spec:
+      taskCount: 1
+      template:
+        spec:
+          serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
+          maxRetries: 0
+          timeoutSeconds: 3600
+          containers:
+            - name: frenchadmin
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:de01dce
+              command:
+                - bash
+                - -euo
+                - pipefail
+                - -c
+              args:
+                - |
+                  mkdir -p /tmp/downloads
+
+                  ingest_remote() {
+                    local corpus="$1"
+                    local fetch_src="$2"
+                    local filename="$3"
+                    local url="$4"
+                    echo "=== Fetching ${corpus}: ${filename} ==="
+                    /usr/local/bin/docker-entrypoint.sh fetch "$fetch_src" \
+                      --url "$url" \
+                      --out /tmp/downloads \
+                      --filename "$filename"
+                    local sha
+                    sha="$(sha256sum "/tmp/downloads/${filename}" | awk '{print $1}')"
+                    echo "=== Ingesting ${corpus}: ${filename} (sha256=${sha}) ==="
+                    /usr/local/bin/docker-entrypoint.sh ingest \
+                      --corpus "$corpus" \
+                      --archive "/tmp/downloads/${filename}" \
+                      --source-url "$url" \
+                      --source-key "$filename" \
+                      --sha256 "$sha" \
+                      --license Etalab-2.0 \
+                      --allow-partial \
+                      --json
+                    rm -f "/tmp/downloads/${filename}"
+                  }
+
+                  IFS=',' read -r -a LEGI_LIST <<< "${LEGI_FILES:-}"
+                  for f in "${LEGI_LIST[@]}"; do
+                    [[ -z "$f" ]] && continue
+                    ingest_remote legi dila-deltas "$f" "https://echanges.dila.gouv.fr/OPENDATA/LEGI/${f}"
+                  done
+
+                  IFS=',' read -r -a JADE_LIST <<< "${JADE_FILES:-}"
+                  for f in "${JADE_LIST[@]}"; do
+                    [[ -z "$f" ]] && continue
+                    ingest_remote jade dila-deltas "$f" "https://echanges.dila.gouv.fr/OPENDATA/JADE/${f}"
+                  done
+
+                  IFS=',' read -r -a BOFIP_LIST <<< "${BOFIP_SPECS:-}"
+                  for spec in "${BOFIP_LIST[@]}"; do
+                    [[ -z "$spec" ]] && continue
+                    local_id="${spec%%:*}"
+                    local_name="${spec#*:}"
+                    ingest_remote bofip bofip "$local_name" "https://bofip.impots.gouv.fr/opendata/flux/${local_id}"
+                  done
+
+                  if [[ "${RUN_CROSSREF:-1}" == "1" ]]; then
+                    echo "=== Running crossref-index ==="
+                    /usr/local/bin/docker-entrypoint.sh crossref-index
+                  fi
+
+                  echo "=== Final DB status ==="
+                  /usr/local/bin/docker-entrypoint.sh status --json
+              env:
+                - name: FRENCHADMIN_POSTGRES_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: frenchadmin-pg-url
+                      key: latest
+                - name: FRENCHADMIN_ALLOW_PARTIAL
+                  value: "true"
+                - name: LEGI_FILES
+                  value: "LEGI_20261224-221423.tar.gz,LEGI_20261225-201430.tar.gz"
+                - name: JADE_FILES
+                  value: "JADE_20261224-221423.tar.gz,JADE_20261225-201430.tar.gz"
+                - name: BOFIP_SPECS
+                  value: "50:bofip_flux_live_20261203_20261209.tgz,51:bofip_flux_live_20261210_20261216.tgz,52:bofip_flux_live_20261217_20261223.tgz"
+                - name: RUN_CROSSREF
+                  value: "1"
+                - name: RUST_LOG
+                  value: info
+              resources:
+                limits:
+                  cpu: "4"
+                  memory: 8Gi
+            - name: cloud-sql-proxy
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2
+              args:
+                - --structured-logs
+                - --port=5432
+                - --address=127.0.0.1
+                - --health-check
+                - --http-address=0.0.0.0
+                - --http-port=9090
+                - crmhotep-482020:us-west1:frenchadmin-pg
+              resources:
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              startupProbe:
+                httpGet:
+                  path: /readiness
+                  port: 9090
+                initialDelaySeconds: 1
+                periodSeconds: 2
+                timeoutSeconds: 2
+                failureThreshold: 30
