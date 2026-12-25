@@ -645,12 +645,12 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 |---|---|---|
 | **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
-| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00004-xfz`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), read-only GCS FUSE mount at `/models`, TCP `startupProbe` on `8080`, `iap-enabled: true` |
-| **Cloud Run Job** | `frenchadmin-init` | One-shot `pgvector` + schema **v6** migration job |
+| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00005-kzc`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`), `FRENCHADMIN_EMBED_PROVIDER=vertex` (`vertex-gemini-embedding-001-1024`), TCP `startupProbe` on `8080`, `iap-enabled: true` |
+| **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **4,154** docs / **7,385** chunks (**4,009** LEGI, **134** JADE, **11** BOFiP), **127,503** metadata edges, **4,553** mention edges, and **7,385** active Vertex AI `1024`-dim vectors (`479s` embed run) |
 | **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
-| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:de01dce` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
-| **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`, SHA-256 verified offline) |
-| **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, bucket `roles/storage.objectAdmin` |
+| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:8bcd93e` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
+| **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; fallback local ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`) |
+| **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, bucket `roles/storage.objectAdmin` |
 | **Secrets** | Secret Manager (`crmhotep-482020`) | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
 
 ### How to Access the API
@@ -746,7 +746,7 @@ gcloud logging read \
   --project=crmhotep-482020 --limit=40 --order=desc \
   --format='value(timestamp,labels.container_name,textPayload)'
 
-# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00004-xfz)
+# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00005-kzc)
 gcloud run revisions list --service=frenchadmin-api --project=crmhotep-482020 --region=us-west1
 gcloud run services update-traffic frenchadmin-api \
   --to-revisions=<PREV_REVISION>=100 --project=crmhotep-482020 --region=us-west1
@@ -754,7 +754,8 @@ gcloud run services update-traffic frenchadmin-api \
 
 ### Remaining Operational Follow-Ups
 
-- **Ingest & embed a corpus** into `frenchadmin-pg` via a Cloud Run Job (mirroring [deploy/init-job.yaml](deploy/init-job.yaml) with `2 vCPU / 4 GiB` and the `/models` GCS FUSE mount) running `fetch` → `ingest --sha256 ... --allow-partial` → `crossref-index` → `embed --model-dir /models --activate` so `/api/v1/search` transitions from `lexical_fts` to `hybrid_rrf`.
+- **Schedule daily delta sync:** run [deploy/ingest-job.yaml](deploy/ingest-job.yaml) + [deploy/embed-job.yaml](deploy/embed-job.yaml) via Cloud Scheduler to keep LEGI, JADE, and BOFiP current. *(Initial pilot ingest + `7,385` active Vertex AI `gemini-embedding-001` vectors are live; note that opt-in Vertex AI sends query strings over HTTPS to `us-west1-aiplatform.googleapis.com` inside `crmhotep-482020` using enterprise IAM auth — local ONNX BGE-M3 remains the default when `FRENCHADMIN_EMBED_PROVIDER` is unset/`onnx`.)*
+- **Optional optimization:** batch `PostgresStore::index_cross_references` inserts (row-by-row currently takes ~29 min for ~132k edges + 37k mentions over `cloud-sql-proxy`) and optionally remove the unused `/models` mount from `frenchadmin-api` when staying on Vertex AI.
 - **Alerts & billing budget:** configure a GCP Billing Budget alert and Cloud Monitoring alerts on HTTP `5xx`, Cloud SQL CPU/disk, and scheduled sync job failures.
 - **EU residency (optional):** migrate to `europe-west9` (Paris) or `europe-west1` (Belgium) before storing real GDPR-regulated client dossiers.
 
