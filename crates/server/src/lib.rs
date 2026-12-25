@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+pub mod iap;
 pub mod mcp;
 pub mod routes_dossiers;
 pub mod routes_practitioner;
@@ -93,12 +94,21 @@ impl RbacTokens {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AuthIdentity {
+    pub authenticated: bool,
+    pub role: Role,
+    pub email: Option<String>,
+    pub method: &'static str,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: AppStore,
     pub embedder: Option<Arc<dyn Embedder>>,
     auth_token: Option<Arc<str>>,
     rbac: RbacTokens,
+    iap: Option<iap::IapVerifier>,
 }
 
 impl AppState {
@@ -116,6 +126,7 @@ impl AppState {
             embedder: None,
             auth_token: auth_token.map(Arc::from),
             rbac: RbacTokens::default(),
+            iap: None,
         }
     }
 
@@ -128,6 +139,11 @@ impl AppState {
         self.rbac = rbac;
         self
     }
+
+    pub fn with_iap(mut self, iap: Option<iap::IapVerifier>) -> Self {
+        self.iap = iap;
+        self
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -136,6 +152,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(routes_v1::metrics))
+        .route("/api/v1/auth/me", get(auth_me))
         .route(
             "/api/synthesize",
             post(routes_v1::legacy_synthesize_disabled),
@@ -305,31 +322,94 @@ fn required_role(method: &axum::http::Method, path: &str) -> Role {
 async fn require_auth(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let has_single = state.auth_token.is_some();
     let has_rbac = state.rbac.is_enabled();
-    if !has_single && !has_rbac {
+    let has_iap = state.iap.is_some();
+    if !has_single && !has_rbac && !has_iap {
         request.extensions_mut().insert(Role::Admin);
+        request.extensions_mut().insert(AuthIdentity {
+            authenticated: false,
+            role: Role::Admin,
+            email: None,
+            method: "local",
+        });
         return next.run(request).await;
     }
-    let Some(presented) = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::as_bytes)
-    else {
-        return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
-            .into_response();
-    };
-    let role = if let Some(expected) = state.auth_token.as_deref()
-        && constant_time_eq(presented, expected.as_bytes())
+
+    let (granted, identity) = if let Some(auth_hdr) = request.headers().get(AUTHORIZATION) {
+        let Some(presented) = auth_hdr
+            .to_str()
+            .ok()
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .map(str::as_bytes)
+        else {
+            return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
+                .into_response();
+        };
+        let role = if let Some(expected) = state.auth_token.as_deref()
+            && constant_time_eq(presented, expected.as_bytes())
+        {
+            Some(Role::Admin)
+        } else {
+            state.rbac.resolve_role(presented)
+        };
+        let Some(role) = role else {
+            return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
+                .into_response();
+        };
+        (
+            role,
+            AuthIdentity {
+                authenticated: true,
+                role,
+                email: None,
+                method: "bearer",
+            },
+        )
+    } else if let Some(iap_verifier) = &state.iap
+        && let Some(iap_hdr) = request.headers().get(iap::IAP_HEADER)
     {
-        Some(Role::Admin)
+        let Ok(jwt) = iap_hdr.to_str() else {
+            return ApiError::unauthorized("INVALID_IAP_JWT", "malformed IAP assertion header")
+                .into_response();
+        };
+        match iap_verifier.verify_jwt(jwt).await {
+            Ok(id) => (
+                id.role,
+                AuthIdentity {
+                    authenticated: true,
+                    role: id.role,
+                    email: Some(id.email),
+                    method: "iap",
+                },
+            ),
+            Err(iap::IapError::EmailNotAllowed(email)) => {
+                return ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "IAP_EMAIL_NOT_ALLOWED",
+                    format!("Google account {email} is not in the IAP allowlist"),
+                )
+                .into_response();
+            }
+            Err(iap::IapError::JwksUnavailable(msg)) => {
+                tracing::error!(error = %msg, "IAP JWKS refresh failed");
+                return ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "IAP_JWKS_UNAVAILABLE",
+                    "unable to verify Google IAP signature keys right now",
+                )
+                .into_response();
+            }
+            Err(iap::IapError::InvalidToken(msg)) => {
+                return ApiError::unauthorized("INVALID_IAP_JWT", msg).into_response();
+            }
+        }
     } else {
-        state.rbac.resolve_role(presented)
+        return ApiError::unauthorized(
+            "UNAUTHORIZED",
+            "a valid bearer token or Google IAP assertion is required",
+        )
+        .into_response();
     };
-    let Some(granted) = role else {
-        return ApiError::unauthorized("UNAUTHORIZED", "a valid bearer token is required")
-            .into_response();
-    };
+
     let needed = required_role(request.method(), request.uri().path());
     if granted < needed {
         return ApiError::new(
@@ -340,6 +420,7 @@ async fn require_auth(State(state): State<AppState>, mut request: Request, next:
         .into_response();
     }
     request.extensions_mut().insert(granted);
+    request.extensions_mut().insert(identity);
     next.run(request).await
 }
 
@@ -378,10 +459,13 @@ pub async fn serve_app_store(
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let backend = store.backend_name();
+    let iap_verifier = iap::IapVerifier::from_env();
+    let rbac = RbacTokens::from_env();
     tracing::info!(
         %addr,
         backend,
-        authenticated = auth_token.is_some(),
+        authenticated = auth_token.is_some() || rbac.is_enabled(),
+        iap_enabled = iap_verifier.is_some(),
         hybrid_embedder = embedder.is_some(),
         "serving frenchadmin API"
     );
@@ -390,7 +474,8 @@ pub async fn serve_app_store(
         router(
             AppState::from_app_store(store, auth_token)
                 .with_embedder(embedder)
-                .with_rbac(RbacTokens::from_env()),
+                .with_rbac(rbac)
+                .with_iap(iap_verifier),
         ),
     )
     .await
@@ -398,6 +483,19 @@ pub async fn serve_app_store(
 
 async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn auth_me(
+    State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<AuthIdentity>,
+) -> Json<Value> {
+    Json(json!({
+        "authenticated": identity.authenticated,
+        "role": identity.role,
+        "email": identity.email,
+        "method": identity.method,
+        "backend": state.store.backend_name(),
+    }))
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<Value> {

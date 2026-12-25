@@ -565,10 +565,19 @@
       document.getElementById('auth-token-input').value = getToken();
       authStatus();
 
-      // Backend pill (non-fatal)
-      api('/healthz').then((h) => {
+      // Backend pill + Google IAP SSO / auth identity (uses /api/v1/auth/me so Cloud Run GFE /healthz quirk never hides it)
+      api('/api/v1/auth/me').then((me) => {
         const pill = document.getElementById('backend-pill');
-        if (h.backend) { pill.textContent = h.backend; pill.hidden = false; }
+        if (me.backend) { pill.textContent = me.backend; pill.hidden = false; }
+        const statusEl = document.getElementById('auth-status');
+        const toggleBtn = document.getElementById('auth-toggle');
+        if (me.method === 'iap' && me.email) {
+          statusEl.textContent = `Google SSO : ${me.email} (${me.role})`;
+          if (toggleBtn) toggleBtn.textContent = `${me.email} · ${me.role}`;
+          document.getElementById('auth-bar').classList.remove('open');
+        } else if (me.method === 'bearer') {
+          statusEl.textContent = `Jeton API actif (${me.role})`;
+        }
       }).catch(() => {});
 
       // Tabs + keyboard navigation + URL hash sync
