@@ -34,6 +34,8 @@ pub enum PgStoreError {
     PrivacyViolation(String),
     #[error("vector error: {0}")]
     Vector(String),
+    #[error("invalid record: {0}")]
+    InvalidRecord(String),
     #[error("record not found")]
     NotFound,
 }
@@ -86,17 +88,38 @@ impl PostgresStore {
     }
 
     pub async fn migrate(&self) -> Result<i64, PgStoreError> {
-        for stmt in PG_SCHEMA_STATEMENTS {
-            self.client.batch_execute(stmt).await?;
+        if let Some(current) = self.schema_version().await?
+            && current > PG_SCHEMA_VERSION
+        {
+            return Err(PgStoreError::InvalidRecord(format!(
+                "database schema_version {current} is newer than supported {PG_SCHEMA_VERSION}"
+            )));
         }
-        self.client
-            .execute(
-                "INSERT INTO schema_meta(key, value) VALUES ('schema_version', $1)
-                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                &[&PG_SCHEMA_VERSION.to_string()],
-            )
-            .await?;
-        Ok(PG_SCHEMA_VERSION)
+        self.client.batch_execute("BEGIN").await?;
+        let res = async {
+            for stmt in PG_SCHEMA_STATEMENTS {
+                self.client.batch_execute(stmt).await?;
+            }
+            self.client
+                .execute(
+                    "INSERT INTO schema_meta(key, value) VALUES ('schema_version', $1)
+                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                    &[&PG_SCHEMA_VERSION.to_string()],
+                )
+                .await?;
+            Ok::<_, PgStoreError>(())
+        }
+        .await;
+        match res {
+            Ok(()) => {
+                self.client.batch_execute("COMMIT").await?;
+                Ok(PG_SCHEMA_VERSION)
+            }
+            Err(err) => {
+                let _ = self.client.batch_execute("ROLLBACK").await;
+                Err(err)
+            }
+        }
     }
 
     pub async fn schema_version(&self) -> Result<Option<i64>, PgStoreError> {

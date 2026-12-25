@@ -98,7 +98,7 @@ impl PostgresStore {
                        OR e.source_entity_id = d.source_id)
                  WHERE e.target_entity_id = $1
                    AND ($2::date IS NULL OR (
-                       (e.valid_from IS NULL OR e.valid_from <= $2::date) AND
+                       e.valid_from IS NOT NULL AND e.valid_from <= $2::date AND
                        (e.valid_to IS NULL OR $2::date < e.valid_to)
                    ))
                  ORDER BY e.relation_kind ASC, e.source_entity_id ASC
@@ -131,15 +131,17 @@ impl PostgresStore {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let like = format!("%{q}%");
+        let like = format!("%{}%", escape_like(q));
         let cap = limit.clamp(1, 50) as i64;
         let rows = self
             .client
             .query(
                 "SELECT corpus, source_id, title, canonical_uri
                  FROM legal_document
-                 WHERE source_id = $1 OR source_id ILIKE $2 OR coalesce(title,'') ILIKE $2
-                 ORDER BY CASE WHEN source_id = $1 THEN 0 WHEN source_id ILIKE $2 THEN 1 ELSE 2 END,
+                 WHERE source_id = $1
+                    OR source_id ILIKE $2 ESCAPE '\\'
+                    OR coalesce(title,'') ILIKE $2 ESCAPE '\\'
+                 ORDER BY CASE WHEN source_id = $1 THEN 0 WHEN source_id ILIKE $2 ESCAPE '\\' THEN 1 ELSE 2 END,
                           corpus ASC, source_id ASC
                  LIMIT $3",
                 &[&q, &like, &cap],
@@ -163,7 +165,9 @@ impl PostgresStore {
                 .query(
                     "SELECT corpus, source_id, title, canonical_uri, opposable_l80a
                      FROM supplementary_document
-                     WHERE source_id = $1 OR source_id ILIKE $2 OR title ILIKE $2
+                     WHERE source_id = $1
+                        OR source_id ILIKE $2 ESCAPE '\\'
+                        OR title ILIKE $2 ESCAPE '\\'
                      ORDER BY CASE WHEN source_id = $1 THEN 0 ELSE 1 END, corpus ASC, source_id ASC
                      LIMIT $3",
                     &[&q, &like, &rem],
@@ -210,6 +214,14 @@ impl PostgresStore {
         pattern: &str,
         label: &str,
     ) -> Result<PgWatchlistEntry, PgStoreError> {
+        let kind_norm = match kind {
+            "entity" | "bofip_series" | "keyword" => kind,
+            other => {
+                return Err(PgStoreError::InvalidRecord(format!(
+                    "invalid watchlist kind {other:?}; expected entity, bofip_series, or keyword"
+                )));
+            }
+        };
         let now = Utc::now();
         let watch_id = Uuid::new_v4().to_string();
         let p = pattern.trim();
@@ -223,7 +235,7 @@ impl PostgresStore {
                 "INSERT INTO watchlist_entry(watch_id, kind, pattern, label, created_at)
                  VALUES ($1,$2,$3,$4,$5)
                  ON CONFLICT (kind, pattern) DO UPDATE SET label = EXCLUDED.label",
-                &[&watch_id, &kind, &p, &lbl, &now],
+                &[&watch_id, &kind_norm, &p, &lbl, &now],
             )
             .await?;
         let r = self
@@ -231,7 +243,7 @@ impl PostgresStore {
             .query_one(
                 "SELECT watch_id, kind, pattern, label, created_at
                  FROM watchlist_entry WHERE kind = $1 AND pattern = $2",
-                &[&kind, &p],
+                &[&kind_norm, &p],
             )
             .await?;
         Ok(PgWatchlistEntry {
@@ -263,30 +275,71 @@ impl PostgresStore {
             return Ok(Vec::new());
         }
         let cutoff: Option<DateTime<Utc>> = match since_run_id {
-            Some(rid) if !rid.trim().is_empty() => self
-                .client
-                .query_opt(
-                    "SELECT started_at FROM ingest_run WHERE run_id = $1",
-                    &[&rid.trim()],
-                )
-                .await?
-                .map(|r| r.get(0)),
+            Some(rid) if !rid.trim().is_empty() => {
+                let trimmed = rid.trim();
+                let found = self
+                    .client
+                    .query_opt(
+                        "SELECT started_at FROM ingest_run WHERE run_id = $1",
+                        &[&trimmed],
+                    )
+                    .await?
+                    .map(|r| r.get(0));
+                match found {
+                    Some(ts) => Some(ts),
+                    None => {
+                        return Err(PgStoreError::InvalidRecord(format!(
+                            "since_run_id {trimmed:?} not found"
+                        )));
+                    }
+                }
+            }
             _ => None,
         };
         let mut out = Vec::new();
         for w in watches {
-            let like = format!("%{}%", w.pattern);
-            let rows = self
-                .client
-                .query(
-                    "SELECT corpus, source_id, title, first_seen_at
-                     FROM legal_document
-                     WHERE ($1::timestamptz IS NULL OR first_seen_at >= $1::timestamptz)
-                       AND (source_id ILIKE $2 OR coalesce(title,'') ILIKE $2 OR corpus || ':' || source_id = $3)
-                     ORDER BY first_seen_at DESC LIMIT 50",
-                    &[&cutoff, &like, &w.pattern],
-                )
-                .await?;
+            let escaped = escape_like(&w.pattern);
+            let like = format!("%{escaped}%");
+            let prefix = format!("{escaped}%");
+            let rows = match w.kind.as_str() {
+                "entity" => {
+                    self.client
+                        .query(
+                            "SELECT corpus, source_id, title, first_seen_at
+                             FROM legal_document
+                             WHERE ($1::timestamptz IS NULL OR first_seen_at >= $1::timestamptz)
+                               AND (source_id = $2 OR corpus || ':' || source_id = $2)
+                             ORDER BY first_seen_at DESC LIMIT 50",
+                            &[&cutoff, &w.pattern],
+                        )
+                        .await?
+                }
+                "bofip_series" => {
+                    self.client
+                        .query(
+                            "SELECT corpus, source_id, title, first_seen_at
+                             FROM legal_document
+                             WHERE ($1::timestamptz IS NULL OR first_seen_at >= $1::timestamptz)
+                               AND corpus = 'bofip'
+                               AND (source_id ILIKE $2 ESCAPE '\\' OR coalesce(title,'') ILIKE $3 ESCAPE '\\')
+                             ORDER BY first_seen_at DESC LIMIT 50",
+                            &[&cutoff, &prefix, &like],
+                        )
+                        .await?
+                }
+                _ => {
+                    self.client
+                        .query(
+                            "SELECT corpus, source_id, title, first_seen_at
+                             FROM legal_document
+                             WHERE ($1::timestamptz IS NULL OR first_seen_at >= $1::timestamptz)
+                               AND (source_id ILIKE $2 ESCAPE '\\' OR coalesce(title,'') ILIKE $2 ESCAPE '\\')
+                             ORDER BY first_seen_at DESC LIMIT 50",
+                            &[&cutoff, &like],
+                        )
+                        .await?
+                }
+            };
             for r in rows {
                 out.push(PgWatchDiffItem {
                     watch_id: w.watch_id.clone(),
@@ -298,6 +351,31 @@ impl PostgresStore {
                     title: r.get(2),
                     observed_at: r.get::<_, DateTime<Utc>>(3).to_rfc3339(),
                 });
+            }
+            if w.kind == "keyword" {
+                let erows = self
+                    .client
+                    .query(
+                        "SELECT corpus, source_id, title, ingested_at
+                         FROM supplementary_document
+                         WHERE ($1::timestamptz IS NULL OR ingested_at >= $1::timestamptz)
+                           AND (source_id ILIKE $2 ESCAPE '\\' OR title ILIKE $2 ESCAPE '\\')
+                         ORDER BY ingested_at DESC LIMIT 50",
+                        &[&cutoff, &like],
+                    )
+                    .await?;
+                for r in erows {
+                    out.push(PgWatchDiffItem {
+                        watch_id: w.watch_id.clone(),
+                        label: w.label.clone(),
+                        pattern: w.pattern.clone(),
+                        match_reason: "matched keyword rule (supplementary)".to_owned(),
+                        corpus: r.get(0),
+                        source_id: r.get(1),
+                        title: Some(r.get(2)),
+                        observed_at: r.get::<_, DateTime<Utc>>(3).to_rfc3339(),
+                    });
+                }
             }
         }
         Ok(out)
@@ -518,4 +596,11 @@ impl PostgresStore {
             .await?;
         Ok(n > 0)
     }
+}
+
+fn escape_like(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }

@@ -340,7 +340,7 @@ impl PostgresStore {
             .client
             .query(
                 "SELECT * FROM document_version WHERE document_pk = $1
-                 ORDER BY valid_from NULLS FIRST, version_key",
+                 ORDER BY valid_from ASC NULLS LAST, version_key",
                 &[&document.document_id.0],
             )
             .await?;

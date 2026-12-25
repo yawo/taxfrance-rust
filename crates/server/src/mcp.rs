@@ -137,10 +137,58 @@ fn static_mcp_response(method: &str) -> Value {
                 { "name": "get_corpus_status", "description": "Return corpus counts, schema version, and database fingerprint." },
                 { "name": "list_review_items", "description": "List public-corpus human review queue items." },
                 { "name": "submit_review", "description": "Append an immutable human review event for a public-corpus item." },
-                { "name": "diff_document_versions", "description": "Compute deterministic line diff between two versions of a legal document." },
-                { "name": "get_reverse_citations", "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date." },
-                { "name": "lookup_citation", "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title)." },
-                { "name": "build_evidence_pack", "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes." }
+                {
+                    "name": "diff_document_versions",
+                    "description": "Compute deterministic line diff between two versions of a legal document.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "corpus": { "type": "string", "enum": ["legi", "bofip", "jade"] },
+                            "source_id": { "type": "string" },
+                            "from": { "type": "string" },
+                            "to": { "type": "string" }
+                        },
+                        "required": ["corpus", "source_id"]
+                    }
+                },
+                {
+                    "name": "get_reverse_citations",
+                    "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "entity_id": { "type": "string" },
+                            "facts_date": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["entity_id"]
+                    }
+                },
+                {
+                    "name": "lookup_citation",
+                    "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "q": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["q"]
+                    }
+                },
+                {
+                    "name": "build_evidence_pack",
+                    "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string" },
+                            "facts_date": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["query"]
+                    }
+                }
             ]
         }),
     }
@@ -320,10 +368,18 @@ async fn call_tool_async(
                 _ => None,
             };
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
-            let backlinks = store
+            let mut backlinks = store
                 .incoming_citations(entity_id.to_owned(), facts_date, limit)
                 .await
                 .map_err(|e| (-32000, e.to_string()))?;
+            if backlinks.is_empty()
+                && let Some((_, bare)) = entity_id.split_once(':')
+            {
+                backlinks = store
+                    .incoming_citations(bare.to_owned(), facts_date, limit)
+                    .await
+                    .map_err(|e| (-32000, e.to_string()))?;
+            }
             Ok(json!({ "entity_id": entity_id, "count": backlinks.len(), "backlinks": backlinks }))
         }
         "lookup_citation" => {
@@ -333,10 +389,16 @@ async fn call_tool_async(
                 .ok_or((-32602, "q is required".to_owned()))?;
             let parsed = frenchadmin_retrieval::parse_lookup_query(q);
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
-            let matches = store
+            let mut matches = store
                 .lookup_documents(parsed.normalized.clone(), limit)
                 .await
                 .map_err(|e| (-32000, e.to_string()))?;
+            if matches.is_empty() && parsed.normalized != q.trim() {
+                matches = store
+                    .lookup_documents(q.trim().to_owned(), limit)
+                    .await
+                    .map_err(|e| (-32000, e.to_string()))?;
+            }
             Ok(json!({ "parsed": parsed, "matches": matches }))
         }
         "build_evidence_pack" => {
@@ -364,15 +426,12 @@ async fn call_tool_async(
                 .database_status()
                 .await
                 .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!({
-                "query": query,
-                "facts_date": facts_date.map(|d| d.to_string()),
-                "db_fingerprint": status.fingerprint,
-                "sufficient": facts_date.is_some() && !hits.is_empty(),
-                "mode": "evidence_pack_only",
-                "evidence_count": hits.len(),
-                "evidence": hits,
-            }))
+            Ok(build_mcp_evidence_pack(
+                query,
+                facts_date,
+                &status.fingerprint,
+                hits,
+            ))
         }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
@@ -421,19 +480,55 @@ pub fn handle_method(
                 },
                 {
                     "name": "diff_document_versions",
-                    "description": "Compute deterministic line diff between two versions of a legal document."
+                    "description": "Compute deterministic line diff between two versions of a legal document.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "corpus": { "type": "string", "enum": ["legi", "bofip", "jade"] },
+                            "source_id": { "type": "string" },
+                            "from": { "type": "string" },
+                            "to": { "type": "string" }
+                        },
+                        "required": ["corpus", "source_id"]
+                    }
                 },
                 {
                     "name": "get_reverse_citations",
-                    "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date."
+                    "description": "List incoming BOFiP/JADE/LEGI citations pointing at a document, optionally filtered by facts_date.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "entity_id": { "type": "string" },
+                            "facts_date": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["entity_id"]
+                    }
                 },
                 {
                     "name": "lookup_citation",
-                    "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title)."
+                    "description": "Direct citation jump lookup (LEGIARTI, BOI-..., docket number, or article title).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "q": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["q"]
+                    }
                 },
                 {
                     "name": "build_evidence_pack",
-                    "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes."
+                    "description": "Build a deterministic local evidence pack (no remote synthesis) with provenance and L. 80 A notes.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string" },
+                            "facts_date": { "type": "string" },
+                            "limit": { "type": "integer" }
+                        },
+                        "required": ["query"]
+                    }
                 }
             ]
         })),
@@ -616,9 +711,16 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, (i3
                 _ => None,
             };
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
-            let backlinks = store
+            let mut backlinks = store
                 .incoming_citations(entity_id, facts_date, limit)
                 .map_err(|e| (-32000, e.to_string()))?;
+            if backlinks.is_empty()
+                && let Some((_, bare)) = entity_id.split_once(':')
+            {
+                backlinks = store
+                    .incoming_citations(bare, facts_date, limit)
+                    .map_err(|e| (-32000, e.to_string()))?;
+            }
             Ok(json!({ "entity_id": entity_id, "count": backlinks.len(), "backlinks": backlinks }))
         }
         "lookup_citation" => {
@@ -628,9 +730,14 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, (i3
                 .ok_or((-32602, "q is required".to_owned()))?;
             let parsed = frenchadmin_retrieval::parse_lookup_query(q);
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
-            let matches = store
+            let mut matches = store
                 .lookup_documents(&parsed.normalized, limit)
                 .map_err(|e| (-32000, e.to_string()))?;
+            if matches.is_empty() && parsed.normalized != q.trim() {
+                matches = store
+                    .lookup_documents(q.trim(), limit)
+                    .map_err(|e| (-32000, e.to_string()))?;
+            }
             Ok(json!({ "parsed": parsed, "matches": matches }))
         }
         "build_evidence_pack" => {
@@ -656,18 +763,89 @@ fn call_tool(store: &SqliteStore, name: &str, args: &Value) -> Result<Value, (i3
             let status = store
                 .database_status()
                 .map_err(|e| (-32000, e.to_string()))?;
-            Ok(json!({
-                "query": query,
-                "facts_date": facts_date.map(|d| d.to_string()),
-                "db_fingerprint": status.fingerprint,
-                "sufficient": facts_date.is_some() && !hits.is_empty(),
-                "mode": "evidence_pack_only",
-                "evidence_count": hits.len(),
-                "evidence": hits,
-            }))
+            Ok(build_mcp_evidence_pack(
+                query,
+                facts_date,
+                &status.fingerprint,
+                hits,
+            ))
         }
         other => Err((-32601, format!("unknown tool: {other}"))),
     }
+}
+
+fn build_mcp_evidence_pack(
+    query: &str,
+    facts_date: Option<NaiveDate>,
+    db_fingerprint: &str,
+    hits: Vec<frenchadmin_store_sqlite::SearchHitRecord>,
+) -> Value {
+    let mut warnings = Vec::new();
+    if facts_date.is_none() {
+        warnings
+            .push("facts_date not provided: temporal applicability was not filtered.".to_owned());
+    }
+    let items: Vec<frenchadmin_retrieval::ExportEvidenceItem> = hits
+        .into_iter()
+        .map(|h| {
+            let auth = match h.document.corpus.as_str() {
+                "legi" => frenchadmin_retrieval::legi_authority_profile(&h.version.status),
+                "bofip" => {
+                    let pd = h.version.publication_date.map(|d| d.to_string());
+                    frenchadmin_retrieval::bofip_authority_profile(pd.as_deref())
+                }
+                _ => frenchadmin_retrieval::jade_authority_profile(
+                    h.version
+                        .raw_metadata
+                        .pointer("/meta_juri/juridiction")
+                        .and_then(Value::as_str),
+                    h.version
+                        .raw_metadata
+                        .pointer("/meta_juri_admin/formation")
+                        .and_then(Value::as_str),
+                    h.version
+                        .raw_metadata
+                        .pointer("/meta_juri/publie")
+                        .and_then(Value::as_str),
+                ),
+            };
+            frenchadmin_retrieval::ExportEvidenceItem {
+                corpus: h.document.corpus.to_string(),
+                source_id: h.document.source_id,
+                title: h.document.title,
+                text: h.chunk.text,
+                valid_from: h.version.valid_from.map(|d| d.to_string()),
+                valid_to: h.version.valid_to.map(|d| d.to_string()),
+                publication_date: h.version.publication_date.map(|d| d.to_string()),
+                authority_label: auth.role_label.to_owned(),
+                opposability_note: auth.opposability_note,
+                canonical_uri: h.document.canonical_uri,
+                artifact_sha256: Some(
+                    h.version
+                        .source_artifact_id
+                        .0
+                        .strip_prefix("sha256:")
+                        .unwrap_or(&h.version.source_artifact_id.0)
+                        .to_owned(),
+                ),
+            }
+        })
+        .collect();
+    let pack = frenchadmin_retrieval::ExportPackInput {
+        title: format!("Note de recherche fiscale — {query}"),
+        query: query.to_owned(),
+        facts_date: facts_date.map(|d| d.to_string()),
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        db_fingerprint: db_fingerprint.to_owned(),
+        sufficient: facts_date.is_some() && !items.is_empty(),
+        warnings,
+        items,
+    };
+    json!({
+        "mode": "evidence_pack_only",
+        "pack": pack,
+        "markdown": frenchadmin_retrieval::render_evidence_markdown(&pack),
+    })
 }
 
 fn build_version_diff_json(
@@ -682,7 +860,11 @@ fn build_version_diff_json(
         if let Some(k) = key.filter(|s| !s.trim().is_empty()) {
             view.versions
                 .iter()
-                .find(|v| v.version_key == k || v.version_id.to_string() == k)
+                .find(|v| {
+                    v.version_key == k
+                        || v.version_id.to_string() == k
+                        || v.valid_from.map(|d| d.to_string()).as_deref() == Some(k)
+                })
                 .ok_or((-32004, format!("version {k:?} not found")))
         } else {
             Ok(&view.versions[fallback.min(view.versions.len() - 1)])

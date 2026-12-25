@@ -670,13 +670,15 @@
         writeHash({ tab: 'search', q: query, d: facts_date || '' });
         withLoading(document.getElementById('b-search'), document.getElementById('out-search'), async () => {
           const t0 = performance.now();
+          const selectedCorpora = [...document.querySelectorAll('input[name="s-corpus"]:checked')].map((cb) => cb.value);
           const facets = {
+            corpora: selectedCorpora.length > 0 && selectedCorpora.length < 3 ? selectedCorpora : [],
             jurisdiction: document.getElementById('f-jur')?.value.trim() || null,
             formation: document.getElementById('f-form')?.value.trim() || null,
             publication_selection: document.getElementById('f-pub')?.value.trim() || null,
             outcome: document.getElementById('f-out')?.value.trim() || null,
           };
-          const hasFacets = Object.values(facets).some(Boolean);
+          const hasFacets = facets.corpora.length > 0 || facets.jurisdiction || facets.formation || facets.publication_selection || facets.outcome;
           const data = await api('/api/v1/search', {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ query, limit, facts_date, facets: hasFacets ? facets : null })
@@ -916,8 +918,8 @@
               <div id="rd-extra" style="margin-top:.65rem"></div>
             </div>
             ${units}`;
-          const curCorpus = document.getElementById('r-corpus').value;
-          const curId = document.getElementById('r-id').value.trim();
+          const curCorpus = data.document.corpus;
+          const curId = data.document.source_id;
           const curDate = document.getElementById('r-date').value || '';
           const extra = document.getElementById('rd-extra');
           document.getElementById('btn-rd-diff')?.addEventListener('click', async () => {
@@ -941,13 +943,26 @@
               const n = await api(`/api/v1/notes/${encodeURIComponent(entityId)}`);
               extra.innerHTML = `<div class="card"><div class="row spread"><strong>Notes privées du cabinet</strong><span class="badge ok">local_private_only</span></div>
                 <form id="f-note-add" class="row" style="margin:.5rem 0"><input id="note-body" class="grow" placeholder="Note interne (jamais envoyée au corpus public)" required><button class="primary" type="submit">Enregistrer</button></form>
-                ${(n.notes || []).map((it) => `<div style="border-top:1px solid var(--border);padding:.4rem 0"><small class="muted">${esc(it.author)} · ${esc(it.updated_at)}</small><div>${esc(it.body)}</div></div>`).join('') || '<p class="muted">Aucune note.</p>'}</div>`;
+                <div id="note-err"></div>
+                ${(n.notes || []).map((it) => `<div style="border-top:1px solid var(--border);padding:.4rem 0" class="row spread"><div><small class="muted">${esc(it.author)} · ${esc(it.updated_at)}</small><div>${esc(it.body)}</div></div><button type="button" class="secondary note-del" data-note-id="${esc(it.note_id)}">Suppr.</button></div>`).join('') || '<p class="muted">Aucune note.</p>'}</div>`;
               document.getElementById('f-note-add')?.addEventListener('submit', async (ev) => {
                 ev.preventDefault();
-                const body = document.getElementById('note-body').value.trim();
-                await api('/api/v1/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entity_id: entityId, body }) });
-                await loadNotes();
+                try {
+                  const body = document.getElementById('note-body').value.trim();
+                  await api('/api/v1/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entity_id: entityId, body }) });
+                  await loadNotes();
+                } catch (err) {
+                  document.getElementById('note-err').innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
+                }
               });
+              extra.querySelectorAll('.note-del').forEach((btn) => btn.addEventListener('click', async () => {
+                try {
+                  await api(`/api/v1/notes/${encodeURIComponent(btn.dataset.noteId)}`, { method: 'DELETE' });
+                  await loadNotes();
+                } catch (err) {
+                  document.getElementById('note-err').innerHTML = `<div class="alert err">${esc(err.message)}</div>`;
+                }
+              }));
             };
             try { await loadNotes(); } catch (err) { extra.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
           });
@@ -1185,16 +1200,33 @@
       });
 
       // Calculators (#9), Watchlists (#5), Supplementary corpora (#11-#13)
+      const calcHints = {
+        pfu: ['Dividendes bruts (€)', 'TMI barème (0–0.45)', '10000', '0.30'],
+        is: ['Bénéfice fiscal (€)', 'CA HT (€)', '100000', '500000'],
+        ir: ['Revenu net imposable (€)', 'Nombre de parts (>=1)', '40000', '1'],
+        tva: ['CA année N (€)', 'CA année N-1 (€)', '39000', '35000'],
+        micro: ['CA annuel (€)', 'Inutilisé', '50000', '0'],
+      };
+      document.getElementById('calc-kind')?.addEventListener('change', (ev) => {
+        const h = calcHints[ev.target.value];
+        if (!h) return;
+        const v1 = document.getElementById('calc-v1');
+        const v2 = document.getElementById('calc-v2');
+        v1.placeholder = h[0]; v2.placeholder = h[1];
+        v1.value = h[2]; v2.value = h[3];
+      });
       document.getElementById('calc-run')?.addEventListener('click', async () => {
         const kind = document.getElementById('calc-kind').value;
-        const v1 = Number(document.getElementById('calc-v1').value) || 0;
-        const v2 = Number(document.getElementById('calc-v2').value) || 0;
+        const v1Raw = document.getElementById('calc-v1').value;
+        const v2Raw = document.getElementById('calc-v2').value;
+        const v1 = Number(v1Raw);
+        const v2 = Number(v2Raw);
         const tax_year = Number(document.getElementById('calc-year').value) || 2026;
         const activity = document.getElementById('calc-act').value;
         const payloads = {
           pfu: { gross_dividend_eur: v1, marginal_ir_rate: v2, tax_year },
-          is: { fiscal_profit_eur: v1, turnover_ht_eur: v2 || 500000, owned_75pct_by_individuals: true, capital_fully_paid: true, tax_year },
-          ir: { net_taxable_income_eur: v1, parts: Math.max(1, v2 || 1), tax_year },
+          is: { fiscal_profit_eur: v1, turnover_ht_eur: v2, owned_75pct_by_individuals: true, capital_fully_paid: true, tax_year },
+          ir: { net_taxable_income_eur: v1, parts: v2, tax_year },
           tva: { activity, turnover_n_minus_1_eur: v2, turnover_n_eur: v1, tax_year },
           micro: { activity, annual_turnover_eur: v1, tax_year },
         };
@@ -1219,28 +1251,38 @@
             ? `<table><thead><tr><th>Type</th><th>Motif</th><th>Libellé</th><th></th></tr></thead><tbody>${res.items.map((w) => `<tr><td><span class="badge">${esc(w.kind)}</span></td><td class="mono">${esc(w.pattern)}</td><td>${esc(w.label)}</td><td><button type="button" class="secondary w-del" data-id="${esc(w.watch_id)}">Suppr.</button></td></tr>`).join('')}</tbody></table>`
             : '<p class="muted">Aucune règle de veille configurée.</p>';
           out.querySelectorAll('.w-del').forEach((btn) => btn.addEventListener('click', async () => {
-            await api(`/api/v1/watchlists/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
-            refreshWatches();
+            try {
+              await api(`/api/v1/watchlists/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+              refreshWatches();
+            } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
           }));
         } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       }
       document.getElementById('f-watch')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        await api('/api/v1/watchlists', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ kind: document.getElementById('w-kind').value, pattern: document.getElementById('w-pat').value.trim(), label: document.getElementById('w-lbl').value.trim() }),
-        });
-        document.getElementById('w-pat').value = '';
-        refreshWatches();
+        const out = document.getElementById('out-watch');
+        try {
+          await api('/api/v1/watchlists', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ kind: document.getElementById('w-kind').value, pattern: document.getElementById('w-pat').value.trim(), label: document.getElementById('w-lbl').value.trim() }),
+          });
+          document.getElementById('w-pat').value = '';
+          refreshWatches();
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       });
       document.getElementById('w-diff')?.addEventListener('click', async () => {
         const out = document.getElementById('out-watch');
-        const res = await api('/api/v1/watchlists/diff');
-        out.innerHTML = `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`;
+        try {
+          const res = await api('/api/v1/watchlists/diff');
+          out.innerHTML = `<pre>${esc(JSON.stringify(res, null, 2))}</pre>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       });
       document.getElementById('ext-stats')?.addEventListener('click', async () => {
-        const res = await api('/api/v1/ext-corpora');
-        document.getElementById('out-ext').innerHTML = `<table><thead><tr><th>Corpus</th><th>Libellé</th><th>Licence</th><th class="num">Documents</th></tr></thead><tbody>${res.corpora.map((c) => `<tr><td class="mono">${esc(c.corpus)}</td><td>${esc(c.label)}</td><td>${esc(c.license_id)}</td><td class="num">${fmtNum(c.documents)}</td></tr>`).join('')}</tbody></table>`;
+        const out = document.getElementById('out-ext');
+        try {
+          const res = await api('/api/v1/ext-corpora');
+          out.innerHTML = `<table><thead><tr><th>Corpus</th><th>Libellé</th><th>Licence</th><th class="num">Documents</th></tr></thead><tbody>${res.corpora.map((c) => `<tr><td class="mono">${esc(c.corpus)}</td><td>${esc(c.label)}</td><td>${esc(c.license_id)}</td><td class="num">${fmtNum(c.documents)}</td></tr>`).join('')}</tbody></table>`;
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       });
       document.getElementById('f-ext')?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
@@ -1248,11 +1290,13 @@
         const corpus = document.getElementById('ext-corpus').value;
         const out = document.getElementById('out-ext');
         if (!q) return;
-        const qs = `q=${encodeURIComponent(q)}${corpus ? `&corpus=${encodeURIComponent(corpus)}` : ''}`;
-        const res = await api(`/api/v1/ext-corpora/search?${qs}`);
-        out.innerHTML = res.hits.length
-          ? res.hits.map((h) => `<div class="card"><strong>[${esc(h.corpus)}] ${esc(h.title)}</strong> ${h.opposable_l80a ? '<span class="badge ok">L. 80 A</span>' : ''}<p>${esc(h.snippet)}</p><small class="muted mono">${esc(h.source_id)} · ${esc(h.license_id)}</small></div>`).join('')
-          : '<p class="muted">Aucun document complémentaire trouvé.</p>';
+        try {
+          const qs = `q=${encodeURIComponent(q)}${corpus ? `&corpus=${encodeURIComponent(corpus)}` : ''}`;
+          const res = await api(`/api/v1/ext-corpora/search?${qs}`);
+          out.innerHTML = res.hits.length
+            ? res.hits.map((h) => `<div class="card"><strong>[${esc(h.corpus)}] ${esc(h.title)}</strong> ${h.opposable_l80a ? '<span class="badge ok">L. 80 A</span>' : ''}<p>${esc(h.snippet)}</p><small class="muted mono">${esc(h.source_id)} · ${esc(h.license_id)}</small></div>`).join('')
+            : '<p class="muted">Aucun document complémentaire trouvé.</p>';
+        } catch (err) { out.innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
       });
     })();
   </script>

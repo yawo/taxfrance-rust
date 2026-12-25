@@ -86,7 +86,9 @@ pub struct ExtSearchHit {
 
 impl SqliteStore {
     /// Return incoming relation edges pointing at `target_entity_id` (e.g. `legi:LEGIARTI...`),
-    /// enriched with source document titles when available and filtered by `facts_date`.
+    /// enriched with source document titles when available. When `facts_date` is supplied,
+    /// filtering runs in SQL before `LIMIT` and excludes edges with unknown (`NULL`) `valid_from`
+    /// so missing endpoints are never silently treated as universally applicable.
     pub fn incoming_citations(
         &self,
         target_entity_id: &str,
@@ -104,42 +106,27 @@ impl SqliteStore {
                    ON (e.source_entity_id = d.corpus || ':' || d.source_id
                        OR e.source_entity_id = d.source_id)
                  WHERE e.target_entity_id = ?1
+                   AND (?2 IS NULL OR (
+                       e.valid_from IS NOT NULL AND e.valid_from <= ?2
+                       AND (e.valid_to IS NULL OR ?2 < e.valid_to)
+                   ))
                  ORDER BY e.relation_kind ASC, e.source_entity_id ASC
-                 LIMIT ?2",
+                 LIMIT ?3",
             )?;
-            let mut rows = stmt.query(params![target_entity_id, cap * 2])?;
-            let mut out = Vec::new();
-            while let Some(row) = rows.next()? {
-                let vf: Option<String> = row.get(4)?;
-                let vt: Option<String> = row.get(5)?;
-                if let Some(ref d) = date_s {
-                    if let Some(ref from) = vf
-                        && d < from
-                    {
-                        continue;
-                    }
-                    if let Some(ref to) = vt
-                        && d >= to
-                    {
-                        continue;
-                    }
-                }
-                out.push(BacklinkRow {
+            let rows = stmt.query_map(params![target_entity_id, date_s, cap], |row| {
+                Ok(BacklinkRow {
                     edge_id: row.get(0)?,
                     source_entity_id: row.get(1)?,
                     relation_kind: row.get(2)?,
                     evidence_kind: row.get(3)?,
-                    valid_from: vf,
-                    valid_to: vt,
+                    valid_from: row.get(4)?,
+                    valid_to: row.get(5)?,
                     source_corpus: row.get(6)?,
                     source_id: row.get(7)?,
                     source_title: row.get(8)?,
-                });
-                if out.len() as i64 >= cap {
-                    break;
-                }
-            }
-            Ok(out)
+                })
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -153,7 +140,7 @@ impl SqliteStore {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let like = format!("%{q}%");
+        let like = format!("%{}%", escape_like(q));
         let cap = limit.clamp(1, 50) as i64;
         self.with_conn(|conn| {
             let mut out = Vec::new();
@@ -161,9 +148,9 @@ impl SqliteStore {
                 "SELECT corpus, source_id, title, canonical_uri
                  FROM legal_document
                  WHERE source_id = ?1
-                    OR source_id LIKE ?2
-                    OR coalesce(title, '') LIKE ?2
-                 ORDER BY CASE WHEN source_id = ?1 THEN 0 WHEN source_id LIKE ?2 THEN 1 ELSE 2 END,
+                    OR source_id LIKE ?2 ESCAPE '\\'
+                    OR coalesce(title, '') LIKE ?2 ESCAPE '\\'
+                 ORDER BY CASE WHEN source_id = ?1 THEN 0 WHEN source_id LIKE ?2 ESCAPE '\\' THEN 1 ELSE 2 END,
                           corpus ASC, source_id ASC
                  LIMIT ?3",
             )?;
@@ -183,7 +170,9 @@ impl SqliteStore {
                 let mut estmt = conn.prepare(
                     "SELECT corpus, source_id, title, canonical_uri, opposable_l80a
                      FROM supplementary_document
-                     WHERE source_id = ?1 OR source_id LIKE ?2 OR title LIKE ?2
+                     WHERE source_id = ?1
+                        OR source_id LIKE ?2 ESCAPE '\\'
+                        OR title LIKE ?2 ESCAPE '\\'
                      ORDER BY CASE WHEN source_id = ?1 THEN 0 ELSE 1 END, corpus ASC, source_id ASC
                      LIMIT ?3",
                 )?;
@@ -282,8 +271,8 @@ impl SqliteStore {
         })
     }
 
-    /// Compare documents seen since `since_run_id` (or all matching documents if
-    /// `since_run_id` is omitted) against configured watchlists.
+    /// Compare documents seen since `since_run_id` (erroring explicitly if an
+    /// unknown `since_run_id` is passed) against configured watchlists.
     pub fn watch_diff(&self, since_run_id: Option<&str>) -> Result<Vec<WatchDiffItem>, StoreError> {
         let watches = self.list_watchlists()?;
         if watches.is_empty() {
@@ -291,33 +280,65 @@ impl SqliteStore {
         }
         self.with_conn(|conn| {
             let cutoff: Option<String> = match since_run_id {
-                Some(rid) if !rid.trim().is_empty() => conn
-                    .query_row(
-                        "SELECT started_at FROM ingest_run WHERE run_id = ?1",
-                        params![rid.trim()],
-                        |r| r.get(0),
-                    )
-                    .optional()?,
+                Some(rid) if !rid.trim().is_empty() => {
+                    let trimmed = rid.trim();
+                    let found: Option<String> = conn
+                        .query_row(
+                            "SELECT started_at FROM ingest_run WHERE run_id = ?1",
+                            params![trimmed],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    match found {
+                        Some(ts) => Some(ts),
+                        None => {
+                            return Err(StoreError::InvalidRecord {
+                                entity: "ingest_run",
+                                id: trimmed.to_owned(),
+                                reason: "since_run_id not found".to_owned(),
+                            });
+                        }
+                    }
+                }
                 _ => None,
             };
             let mut items = Vec::new();
             for w in &watches {
-                let like = format!("%{}%", w.pattern);
-                let sql = if cutoff.is_some() {
-                    "SELECT corpus, source_id, title, first_seen_at
-                     FROM legal_document
-                     WHERE first_seen_at >= ?1
-                       AND (source_id LIKE ?2 OR coalesce(title, '') LIKE ?2 OR corpus || ':' || source_id = ?3)
-                     ORDER BY first_seen_at DESC LIMIT 50"
-                } else {
-                    "SELECT corpus, source_id, title, first_seen_at
-                     FROM legal_document
-                     WHERE (?1 IS NULL OR ?1 IS NOT NULL)
-                       AND (source_id LIKE ?2 OR coalesce(title, '') LIKE ?2 OR corpus || ':' || source_id = ?3)
-                     ORDER BY first_seen_at DESC LIMIT 25"
+                let escaped = escape_like(&w.pattern);
+                let like = format!("%{escaped}%");
+                let prefix = format!("{escaped}%");
+                let (sql, p1, p2) = match w.kind.as_str() {
+                    "entity" => (
+                        "SELECT corpus, source_id, title, first_seen_at
+                         FROM legal_document
+                         WHERE (?1 IS NULL OR first_seen_at >= ?1)
+                           AND (source_id = ?2 OR corpus || ':' || source_id = ?2)
+                         ORDER BY first_seen_at DESC LIMIT 50",
+                        w.pattern.clone(),
+                        w.pattern.clone(),
+                    ),
+                    "bofip_series" => (
+                        "SELECT corpus, source_id, title, first_seen_at
+                         FROM legal_document
+                         WHERE (?1 IS NULL OR first_seen_at >= ?1)
+                           AND corpus = 'bofip'
+                           AND (source_id LIKE ?2 ESCAPE '\\' OR coalesce(title, '') LIKE ?3 ESCAPE '\\')
+                         ORDER BY first_seen_at DESC LIMIT 50",
+                        prefix,
+                        like.clone(),
+                    ),
+                    _ => (
+                        "SELECT corpus, source_id, title, first_seen_at
+                         FROM legal_document
+                         WHERE (?1 IS NULL OR first_seen_at >= ?1)
+                           AND (source_id LIKE ?2 ESCAPE '\\' OR coalesce(title, '') LIKE ?3 ESCAPE '\\')
+                         ORDER BY first_seen_at DESC LIMIT 50",
+                        like.clone(),
+                        like.clone(),
+                    ),
                 };
                 let mut stmt = conn.prepare(sql)?;
-                let mut rows = stmt.query(params![cutoff, like, w.pattern])?;
+                let mut rows = stmt.query(params![cutoff, p1, p2])?;
                 while let Some(row) = rows.next()? {
                     items.push(WatchDiffItem {
                         watch_id: w.watch_id.clone(),
@@ -329,6 +350,28 @@ impl SqliteStore {
                         title: row.get(2)?,
                         observed_at: row.get(3)?,
                     });
+                }
+                if w.kind == "keyword" {
+                    let mut estmt = conn.prepare(
+                        "SELECT corpus, source_id, title, ingested_at
+                         FROM supplementary_document
+                         WHERE (?1 IS NULL OR ingested_at >= ?1)
+                           AND (source_id LIKE ?2 ESCAPE '\\' OR title LIKE ?2 ESCAPE '\\')
+                         ORDER BY ingested_at DESC LIMIT 50",
+                    )?;
+                    let mut erows = estmt.query(params![cutoff, like])?;
+                    while let Some(row) = erows.next()? {
+                        items.push(WatchDiffItem {
+                            watch_id: w.watch_id.clone(),
+                            label: w.label.clone(),
+                            pattern: w.pattern.clone(),
+                            match_reason: "matched keyword rule (supplementary)".to_owned(),
+                            corpus: row.get(0)?,
+                            source_id: row.get(1)?,
+                            title: Some(row.get(2)?),
+                            observed_at: row.get(3)?,
+                        });
+                    }
                 }
             }
             Ok(items)
@@ -404,7 +447,7 @@ impl SqliteStore {
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
-        let match_expr = tokens.join(" OR ");
+        let match_expr = tokens.join(" AND ");
         self.with_conn(|conn| {
             let corpus_s = corpus_filter.map(|c| c.as_str().to_owned());
             let mut stmt = conn.prepare(
@@ -561,4 +604,11 @@ impl SqliteStore {
             Ok(n > 0)
         })
     }
+}
+
+fn escape_like(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }

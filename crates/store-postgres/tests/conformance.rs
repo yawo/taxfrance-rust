@@ -13,7 +13,7 @@ async fn postgres_conformance_fts_pgvector_cte_and_privacy() {
         return;
     };
     let store = PostgresStore::connect(&url, 4).await.unwrap();
-    assert_eq!(store.migrate().await.unwrap(), 4);
+    assert_eq!(store.migrate().await.unwrap(), 5);
     assert_eq!(store.schema_version().await.unwrap(), Some(5));
 
     let xml = r#"<ARTICLE>

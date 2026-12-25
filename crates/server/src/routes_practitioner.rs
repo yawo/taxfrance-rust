@@ -223,18 +223,19 @@ pub async fn export_evidence_pack(
         _ => None,
     };
     let limit = req.limit.unwrap_or(8).clamp(1, 20);
-    let hits = state.store.search(query.clone(), limit, facts_date).await?;
+    let outcome = crate::run_hybrid_search(&state, &query, limit, facts_date).await?;
     let status = state.store.database_status().await?;
-    let mut warnings = Vec::new();
+    let mut warnings = outcome.warnings;
     if facts_date.is_none() {
         warnings.push(
             "Aucune date des faits (facts_date) fournie : applicabilité temporelle non filtrée."
                 .to_owned(),
         );
     }
-    let items: Vec<ExportEvidenceItem> = hits
+    let items: Vec<ExportEvidenceItem> = outcome
+        .hits
         .into_iter()
-        .map(|h| {
+        .map(|(h, _)| {
             let auth = match h.document.corpus.as_str() {
                 "legi" => legi_authority_profile(&h.version.status),
                 "bofip" => {
@@ -267,7 +268,14 @@ pub async fn export_evidence_pack(
                 authority_label: auth.role_label.to_owned(),
                 opposability_note: auth.opposability_note,
                 canonical_uri: h.document.canonical_uri,
-                artifact_sha256: Some(h.version.source_artifact_id.0),
+                artifact_sha256: Some(
+                    h.version
+                        .source_artifact_id
+                        .0
+                        .strip_prefix("sha256:")
+                        .unwrap_or(&h.version.source_artifact_id.0)
+                        .to_owned(),
+                ),
             }
         })
         .collect();
@@ -316,6 +324,13 @@ pub async fn create_watchlist(
     State(state): State<AppState>,
     Json(req): Json<CreateWatchlistRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let kind = req.kind.trim();
+    if !matches!(kind, "entity" | "bofip_series" | "keyword") {
+        return Err(ApiError::bad_request(
+            "INVALID_WATCHLIST_KIND",
+            "kind must be entity, bofip_series, or keyword",
+        ));
+    }
     if req.pattern.trim().is_empty() {
         return Err(ApiError::bad_request(
             "EMPTY_PATTERN",
@@ -325,7 +340,7 @@ pub async fn create_watchlist(
     let entry = state
         .store
         .add_watchlist(
-            req.kind.trim().to_owned(),
+            kind.to_owned(),
             req.pattern.trim().to_owned(),
             req.label.trim().to_owned(),
         )
@@ -361,7 +376,18 @@ pub async fn watch_diff(
     State(state): State<AppState>,
     Query(query): Query<WatchDiffQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let matches = state.store.watch_diff(query.since_run_id).await?;
+    let matches = state
+        .store
+        .watch_diff(query.since_run_id)
+        .await
+        .map_err(|err| {
+            let msg = err.to_string();
+            if msg.contains("since_run_id") && msg.contains("not found") {
+                ApiError::new(StatusCode::NOT_FOUND, "RUN_NOT_FOUND", msg)
+            } else {
+                ApiError::from(err)
+            }
+        })?;
     Ok(Json(json!({ "count": matches.len(), "matches": matches })))
 }
 
@@ -544,15 +570,29 @@ pub async fn create_note(
     State(state): State<AppState>,
     Json(req): Json<CreateNoteRequest>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    if req.entity_id.trim().is_empty() || req.body.trim().is_empty() {
+    let entity_id = req.entity_id.trim();
+    let body = req.body.trim();
+    if entity_id.is_empty() || body.is_empty() {
         return Err(ApiError::bad_request(
             "INVALID_NOTE",
             "entity_id and body are required",
         ));
     }
+    if entity_id.chars().count() > 256 || body.chars().count() > 16_384 {
+        return Err(ApiError::bad_request(
+            "NOTE_TOO_LARGE",
+            "entity_id must be <= 256 chars and body <= 16384 chars",
+        ));
+    }
+    if req.tags.len() > 20 || req.tags.iter().any(|t| t.chars().count() > 64) {
+        return Err(ApiError::bad_request(
+            "INVALID_TAGS",
+            "at most 20 tags of <= 64 chars each are permitted",
+        ));
+    }
     let note = state
         .store
-        .add_cabinet_note(req.entity_id, req.author, req.body, req.tags)
+        .add_cabinet_note(entity_id.to_owned(), req.author, body.to_owned(), req.tags)
         .await?;
     Ok((
         StatusCode::CREATED,

@@ -145,7 +145,8 @@ fn parse_rep_min_item(v: &Value) -> Result<ExtDocumentRecord, ExtParseError> {
     } else {
         question
     };
-    let jo_date = opt_date(v, &["jo_publication_date", "publication_date", "date_jo"])?;
+    let jo_date = opt_date(v, &["jo_publication_date", "date_jo"])?;
+    let pub_date = jo_date.or(opt_date(v, &["publication_date"])?);
     let opposable = jo_date.is_some() && !answer.is_empty();
     let canonical_uri = opt_str(v, &["source_url", "url"]);
     let metadata = json!({
@@ -153,10 +154,11 @@ fn parse_rep_min_item(v: &Value) -> Result<ExtDocumentRecord, ExtParseError> {
         "legislature": v.get("legislature"),
         "author": v.get("author").or_else(|| v.get("auteur")),
         "ministry": v.get("ministry").or_else(|| v.get("ministere")),
+        "jo_publication_date": jo_date.map(|d| d.to_string()),
         "opposable_note": if opposable {
             "Publiée au JO : potentiellement opposable sous LPF art. L. 80 A al. 2 si la situation du contribuable correspond strictement."
         } else {
-            "Non publiée au JO ou réponse manquante : opposabilité L. 80 A non confirmée."
+            "Non publiée au JO (date JO absente) ou réponse manquante : opposabilité L. 80 A non confirmée."
         },
     });
     let digest = Sha256Digest::of_bytes(format!("rep_min:{id}:{body}").as_bytes()).to_hex();
@@ -165,7 +167,7 @@ fn parse_rep_min_item(v: &Value) -> Result<ExtDocumentRecord, ExtParseError> {
         source_id: id,
         title,
         body_text: body,
-        publication_date: jo_date,
+        publication_date: pub_date,
         valid_from: jo_date,
         valid_to: None,
         canonical_uri,
@@ -317,6 +319,17 @@ mod tests {
             docs[0].publication_date,
             Some(NaiveDate::from_ymd_opt(2025, 4, 8).unwrap())
         );
+
+        let non_jo = r#"[{
+            "question_id": "AN-16-54321",
+            "question_text": "Question sans JO ?",
+            "answer_text": "Réponse interne non publiée au JO.",
+            "publication_date": "2025-04-08"
+        }]"#
+        .as_bytes();
+        let non_jo_docs = parse_ext_json(ExtCorpus::RepMin, non_jo).unwrap();
+        assert!(!non_jo_docs[0].opposable_l80a);
+        assert_eq!(non_jo_docs[0].valid_from, None);
     }
 
     #[test]

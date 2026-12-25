@@ -32,7 +32,7 @@ impl SearchFacets {
     }
 
     /// Return true if a candidate document matches every non-empty facet.
-    pub fn matches(&self, corpus: &str, raw_metadata: &Value, display_text: &str) -> bool {
+    pub fn matches(&self, corpus: &str, raw_metadata: &Value, _display_text: &str) -> bool {
         if !self.corpora.is_empty() && !self.corpora.iter().any(|c| c.eq_ignore_ascii_case(corpus))
         {
             return false;
@@ -75,10 +75,7 @@ impl SearchFacets {
                 .or_else(|| raw_metadata.get("solution"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let needle = o.to_lowercase();
-            if !meta_o.to_lowercase().contains(&needle)
-                && !display_text.to_lowercase().contains(&needle)
-            {
+            if !meta_o.to_lowercase().contains(&o.to_lowercase()) {
                 return false;
             }
         }

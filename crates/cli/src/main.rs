@@ -1409,12 +1409,17 @@ async fn run() -> Result<()> {
                     )
                     .await?;
             }
-            // Step 4: Optional watchlist diff.
-            let watch_matches = if args.run_watch {
-                store.watch_diff(None).await?.len()
+            // Step 4: Optional watchlist diff scoped to this ingest run_id.
+            let run_id_opt = ingest_summary["run_id"]
+                .as_str()
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty());
+            let watch_items = if args.run_watch {
+                store.watch_diff(run_id_opt).await?
             } else {
-                0
+                Vec::new()
             };
+            let watch_matches = watch_items.len();
             let report = json!({
                 "backend": store.backend_name(),
                 "corpus": args.corpus.as_str(),
@@ -1426,6 +1431,7 @@ async fn run() -> Result<()> {
                 },
                 "embedded_chunks": embedded_chunks,
                 "watch_matches": watch_matches,
+                "watch_items": watch_items,
                 "elapsed_ms": started.elapsed().as_millis() as u64,
             });
             if args.json {

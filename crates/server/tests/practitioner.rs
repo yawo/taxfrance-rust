@@ -290,26 +290,135 @@ async fn practitioner_endpoints_work_end_to_end() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(pub_search["hits"].as_array().unwrap().len(), 0);
 
-    // #6 MCP exposes 11 tools including the 4 new practitioner tools
+    // #6 MCP exposes 11 tools with inputSchema on the 4 new practitioner tools
     let tools = handle_method(&store, "tools/list", &json!({})).unwrap();
-    let names: Vec<&str> = tools["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
+    let arr = tools["tools"].as_array().unwrap();
+    let names: Vec<&str> = arr.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.len(), 11);
-    assert!(names.contains(&"diff_document_versions"));
-    assert!(names.contains(&"get_reverse_citations"));
-    assert!(names.contains(&"lookup_citation"));
-    assert!(names.contains(&"build_evidence_pack"));
+    for tname in [
+        "diff_document_versions",
+        "get_reverse_citations",
+        "lookup_citation",
+        "build_evidence_pack",
+    ] {
+        let entry = arr.iter().find(|t| t["name"] == tname).unwrap();
+        assert!(
+            entry["inputSchema"].is_object(),
+            "missing inputSchema for {tname}"
+        );
+    }
 
-    // RBAC protects private note mutation
+    // MCP build_evidence_pack returns authority-labeled pack + markdown
+    let mcp_pack = handle_method(
+        &store,
+        "tools/call",
+        &json!({
+            "name": "build_evidence_pack",
+            "arguments": { "query": "taux normal", "facts_date": "2025-01-01" }
+        }),
+    )
+    .unwrap();
+    let pack_text = mcp_pack["content"][0]["text"].as_str().unwrap();
+    let pack_json: Value = serde_json::from_str(pack_text).unwrap();
+    assert!(pack_json["pack"]["items"][0]["authority_label"].is_string());
+    assert!(
+        pack_json["markdown"]
+            .as_str()
+            .unwrap()
+            .contains("Etalab 2.0")
+    );
+
+    // Unknown since_run_id returns 404 instead of silently dumping arbitrary docs
+    let (st, _) = send_json(
+        app.clone(),
+        Request::builder()
+            .uri("/api/v1/watchlists/diff?since_run_id=nonexistent-run")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    // Note: empty watchlist short-circuits; add one rule first.
+    assert_eq!(st, StatusCode::OK);
+    let _ = send_json(
+        app.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/watchlists")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "kind": "keyword", "pattern": "219", "label": "IS" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    let (st, _) = send_json(
+        app.clone(),
+        Request::builder()
+            .uri("/api/v1/watchlists/diff?since_run_id=nonexistent-run")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Invalid watchlist kind returns 400 (not 500)
+    let (st, _) = send_json(
+        app.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/watchlists")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "kind": "bogus", "pattern": "x" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Oversized private note body returns 400
+    let (st, _) = send_json(
+        app.clone(),
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/notes")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "entity_id": "legi:X", "body": "a".repeat(20_000) }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // RBAC protects private note READ and WRITE for Reader tokens
     let rbac_app = router(AppState::new(store).with_rbac(RbacTokens {
         reader: Some("read-tok".into()),
         reviewer: Some("rev-tok".into()),
         admin: Some("adm-tok".into()),
     }));
+    let (st, _) = send_json(
+        rbac_app.clone(),
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/notes")
+            .header("authorization", "Bearer read-tok")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = send_json(
+        rbac_app.clone(),
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/notes/legi:LEGIARTI000000000219")
+            .header("authorization", "Bearer read-tok")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
     let (st, _) = send_json(
         rbac_app,
         Request::builder()

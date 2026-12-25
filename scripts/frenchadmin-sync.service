@@ -6,6 +6,6 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/frenchadmin/rust
 EnvironmentFile=-/etc/frenchadmin/sync.env
-ExecStart=/opt/frenchadmin/rust/scripts/sync_deltas.sh ${SYNC_CORPUS} ${SYNC_ARCHIVE} ${SYNC_SHA256}
+ExecStart=/bin/sh -c 'exec /opt/frenchadmin/rust/scripts/sync_deltas.sh "$SYNC_CORPUS" "$SYNC_ARCHIVE" "${SYNC_SHA256:-}"'
 Nice=10
 IOSchedulingClass=idle

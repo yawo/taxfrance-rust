@@ -8,7 +8,10 @@ CORPUS="${1:?usage: sync_deltas.sh <legi|bofip|jade> <archive-path> [sha256]}"
 ARCHIVE="${2:?usage: sync_deltas.sh <legi|bofip|jade> <archive-path> [sha256]}"
 SHA256="${3:-}"
 
-ARGS=(sync --corpus "$CORPUS" --archive "$ARCHIVE" --allow-partial --run-watch)
+ARGS=(sync --corpus "$CORPUS" --archive "$ARCHIVE" --run-watch)
+if [[ "${ALLOW_PARTIAL:-0}" == "1" ]]; then
+  ARGS+=(--allow-partial)
+fi
 if [[ -n "$SHA256" ]]; then
   ARGS+=(--sha256 "$SHA256")
 fi

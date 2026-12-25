@@ -1,12 +1,12 @@
 # FrenchAdmin — Practitioner & Entrepreneur Expansion Plan (14 Items)
 
-All 14 items are implemented, tested across both SQLite and PostgreSQL storage adapters (with additive schema v5 keeping the core `legal_document` CHECK constraint and 302-check parity fingerprint intact), verified by `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**196 passed, 38 suites**), rebuilt into `target/release/frenchadmin`, and smoke-tested live.
+All 14 items are implemented with additive schema v5 (keeping the core `legal_document` CHECK constraint and 302-check parity fingerprint intact), verified by `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, rebuilt into `target/release/frenchadmin`, and smoke-tested live. (Live PostgreSQL conformance against schema v5 remains pending a running PG container.)
 
 ## Completed Items
 
 | # | Capability | Implementation | Status |
 |---|---|---|---|
-| 1 | Temporal version diff | `crates/domain/src/diff.rs` (deterministic LCS line diff, zero new deps) + `GET /api/v1/documents/{corpus}/{source_id}/diff` + Reader UI | `done` |
+| 1 | Temporal version diff | `crates/domain/src/diff.rs` (deterministic line-level LCS diff, zero new deps) + `GET /api/v1/documents/{corpus}/{source_id}/diff` + Reader UI | `done` |
 | 2 | Reverse citations ("Qui cite cet article ?") | `store-sqlite`/`store-postgres` incoming edges + metadata join filtered by `facts_date` + `GET /api/v1/documents/{corpus}/{source_id}/backlinks` + Reader panel | `done` |
 | 3 | Direct citation jump (`Ctrl+K`) | `crates/retrieval/src/citation_lookup.rs` + `GET /api/v1/lookup?q=...` + UI `Ctrl+K` `<dialog>` modal | `done` |
 | 4 | Client-ready Evidence Pack export | `crates/retrieval/src/export.rs` (Markdown + escaped print-ready HTML *Note de recherche fiscale*, zero LLM) + `POST /api/v1/export` + Chat UI buttons | `done` |
@@ -16,7 +16,7 @@ All 14 items are implemented, tested across both SQLite and PostgreSQL storage a
 | 8 | Jurisprudence search facets | Added `SearchFacets` (`corpora`, `jurisdiction`, `formation`, `publication_selection`, `outcome`) to `/api/v1/search`, `/api/v1/search/debug`, Search UI | `done` |
 | 9 | Versioned entrepreneur calculators & *échéancier* | `crates/domain/src/calculators.rs` with CGI-cited 2025/2026 rules (IR, IS PME 15%/25%, TVA franchise, micro-BIC/BNC, PFU 30%/31.4% vs barème 40%, calendar) + API + `frenchadmin calc` CLI + Outils UI | `done` |
 | 10 | Incremental post-ingest pipeline | `frenchadmin sync` CLI (ingest → `crossref-index` → optional `embed` → watch diff) + `scripts/sync_deltas.sh` + systemd service/timer templates | `done` |
-| 11 | Réponses ministérielles (AN/Sénat, L. 80 A) | `supplementary_document` + FTS5/GIN (SQLite + Postgres) + `ExtCorpus::RepMin` parser + `fixtures/ext/README.md` + `ingest-ext` + API + UI | `done` |
+| 11 | Réponses ministérielles (AN/Sénat, L. 80 A) | `supplementary_document` + FTS5/GIN (SQLite + Postgres) + `ExtCorpus::RepMin` parser (marks `opposable_l80a` strictly from explicit `jo_publication_date`/`date_jo`) + `fixtures/ext/README.md` + `ingest-ext` + API + UI | `done` |
 | 12 | Bilateral tax treaties (*conventions fiscales*) | `ExtCorpus::ConventionFiscale` parser (country pair, OECD article, signature/effective/terminated dates) + storage + API + UI | `done` |
 | 13 | Cour de cassation (Judilibre schema) | `ExtCorpus::JudilibreCass` parser (`{ "results": [...] }`, `PISTE_API_KEY` documented, no fake data) + storage + API + UI | `done` |
 | 14 | Private cabinet annotations | Strictly isolated `cabinet_note` table (excluded from public corpus, `chunk_fts`, ingest, and Jev; `Reviewer+` gated when RBAC enabled) + `/api/v1/notes` + Reader panel | `done` |

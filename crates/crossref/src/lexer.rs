@@ -723,12 +723,37 @@ fn match_admin_case_law(s: &str) -> Option<(usize, String)> {
     if !court_ok {
         return None;
     }
-    // Look within a bounded window of 96 bytes for `n° <digits>`.
+    // Look within a bounded window of 96 bytes for `n° <digits>`, stopping at
+    // sentence/clause terminators so unrelated citations are not swallowed.
     let mut limit = s.len().min(96);
     while !s.is_char_boundary(limit) {
         limit -= 1;
     }
-    let window = &s[..limit];
+    let mut window = &s[..limit];
+    for (idx, ch) in window.char_indices() {
+        if matches!(ch, ';' | '\n') {
+            window = &window[..idx];
+            break;
+        }
+        if ch == '.' {
+            let next = window[idx + 1..].chars().next();
+            if next.is_some_and(char::is_whitespace) && idx > 0 {
+                // Allow abbreviations like `ch.,` or `art.` only if followed by lowercase/comma
+                let prev = window[..idx].chars().last().unwrap_or(' ');
+                if !prev.is_ascii_lowercase()
+                    && window[idx + 1..]
+                        .trim_start()
+                        .starts_with(|c: char| c.is_uppercase())
+                {
+                    window = &window[..idx];
+                    break;
+                }
+            }
+        }
+    }
+    if window.to_lowercase().contains("loi n°") || window.to_lowercase().contains("décret n°") {
+        return None;
+    }
     let n_pos = window.find("n°").or_else(|| window.find("N°"))?;
     let n_end = n_pos + "n°".len();
     let after_deg = n_end + skip_ws(window, n_end);
@@ -980,5 +1005,28 @@ mod tests {
             .unwrap()
             .contains("eur-lex.europa.eu")
         );
+    }
+
+    #[test]
+    fn admin_case_law_does_not_swallow_subsequent_loi() {
+        let text = "Le CE rappelle le principe. Voir la loi n° 2024-1234 du 30 décembre 2024.";
+        let mentions = extract_mentions(text, None, None, &[], false);
+        assert!(
+            !mentions.iter().any(|m| matches!(
+                &m.expression,
+                ParsedExpression::External {
+                    external_kind: ExternalRefKind::AdminCaseLaw,
+                    ..
+                }
+            )),
+            "false positive AdminCaseLaw in {mentions:?}"
+        );
+        assert!(mentions.iter().any(|m| matches!(
+            &m.expression,
+            ParsedExpression::External {
+                external_kind: ExternalRefKind::FinanceLaw,
+                identifier
+            } if identifier.contains("2024-1234")
+        )));
     }
 }

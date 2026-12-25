@@ -221,12 +221,13 @@ pub fn router(state: AppState) -> Router {
 fn required_role(method: &axum::http::Method, path: &str) -> Role {
     if path == "/metrics" {
         Role::Admin
+    } else if path.starts_with("/api/v1/notes") {
+        // Private cabinet notes are restricted to Reviewer+ for ALL methods (GET/POST/DELETE).
+        Role::Reviewer
     } else if matches!(
         method,
         &axum::http::Method::POST | &axum::http::Method::DELETE
-    ) && (path.starts_with("/api/v1/reviews/")
-        || path.starts_with("/api/v1/notes")
-        || path.starts_with("/api/v1/watchlists"))
+    ) && (path.starts_with("/api/v1/reviews/") || path.starts_with("/api/v1/watchlists"))
     {
         Role::Reviewer
     } else {

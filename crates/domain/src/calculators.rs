@@ -152,12 +152,19 @@ fn default_year_2026() -> u32 {
     2026
 }
 
+fn require_non_negative(name: &str, v: f64) -> Result<f64, String> {
+    if !v.is_finite() || v < 0.0 {
+        return Err(format!("{name} must be a finite number >= 0"));
+    }
+    Ok(v)
+}
+
 /// Progressive income tax scale (barème IR 2026 sur revenus 2025, CGI art. 197).
 pub fn calculate_ir(req: &IrRequest) -> Result<IrResult, String> {
     if req.parts < 1.0 || !req.parts.is_finite() {
-        return Err("parts must be >= 1.0".to_owned());
+        return Err("parts must be a finite number >= 1.0".to_owned());
     }
-    let income = req.net_taxable_income_eur.max(0.0);
+    let income = require_non_negative("net_taxable_income_eur", req.net_taxable_income_eur)?;
     let (brackets_def, valid_from, note) = match req.tax_year {
         2026 => (
             [
@@ -228,9 +235,16 @@ pub fn calculate_ir(req: &IrRequest) -> Result<IrResult, String> {
 
 /// Corporate income tax (IS) for SMEs — CGI art. 219 I-b (15% up to 42 500 €, 25% above).
 pub fn calculate_is(req: &IsRequest) -> Result<IsResult, String> {
-    let profit = req.fiscal_profit_eur.max(0.0);
+    if !(2023..=2026).contains(&req.tax_year) {
+        return Err(format!(
+            "unsupported IS tax_year {}; verified years: [2023..=2026]",
+            req.tax_year
+        ));
+    }
+    let profit = require_non_negative("fiscal_profit_eur", req.fiscal_profit_eur)?;
+    let turnover = require_non_negative("turnover_ht_eur", req.turnover_ht_eur)?;
     let mut reasons = Vec::new();
-    if req.turnover_ht_eur >= 10_000_000.0 {
+    if turnover >= 10_000_000.0 {
         reasons.push("Chiffre d'affaires HT >= 10 000 000 €");
     }
     if !req.owned_75pct_by_individuals {
@@ -271,40 +285,44 @@ pub fn calculate_is(req: &IsRequest) -> Result<IsResult, String> {
 
 /// VAT small-business exemption (*franchise en base de TVA*) — CGI art. 293 B.
 pub fn check_tva_franchise(req: &TvaFranchiseRequest) -> Result<TvaFranchiseResult, String> {
+    if !(2025..=2026).contains(&req.tax_year) {
+        return Err(format!(
+            "unsupported TVA franchise tax_year {}; verified years: [2025, 2026]",
+            req.tax_year
+        ));
+    }
+    let ca_n1 = require_non_negative("turnover_n_minus_1_eur", req.turnover_n_minus_1_eur)?;
+    let ca_n = require_non_negative("turnover_n_eur", req.turnover_n_eur)?;
     let (base, enhanced) = match req.activity {
         ActivityKind::VenteMarchandises => (85_000.0, 93_500.0),
         ActivityKind::ServicesBic | ActivityKind::LiberaleBnc => (37_500.0, 41_250.0),
     };
-    let (status, explanation) = if req.turnover_n_eur > enhanced {
+    let (status, explanation) = if ca_n > enhanced {
         (
             "assujetti_immediat",
             format!(
-                "CA N ({:.0} €) > seuil majoré ({:.0} €) : perte immédiate de la franchise dès le dépassement.",
-                req.turnover_n_eur, enhanced
+                "CA N ({ca_n:.0} €) > seuil majoré ({enhanced:.0} €) : perte immédiate de la franchise dès le dépassement."
             ),
         )
-    } else if req.turnover_n_minus_1_eur > base {
+    } else if ca_n1 > base {
         (
             "assujetti_1er_janvier",
             format!(
-                "CA N-1 ({:.0} €) > seuil de base ({:.0} €) : assujettissement à la TVA au 1er janvier de l'année N.",
-                req.turnover_n_minus_1_eur, base
+                "CA N-1 ({ca_n1:.0} €) > seuil de base ({base:.0} €) : assujettissement à la TVA au 1er janvier de l'année N."
             ),
         )
-    } else if req.turnover_n_eur > base {
+    } else if ca_n > base {
         (
             "zone_tolerance",
             format!(
-                "CA N ({:.0} €) entre {:.0} € et {:.0} € : franchise maintenue en N, sortie prévue au 1er janvier N+1.",
-                req.turnover_n_eur, base, enhanced
+                "CA N ({ca_n:.0} €) entre {base:.0} € et {enhanced:.0} € : franchise maintenue en N, sortie prévue au 1er janvier N+1."
             ),
         )
     } else {
         (
             "franchise_applicable",
             format!(
-                "CA N-1 ({:.0} €) et CA N ({:.0} €) sous le seuil de base ({:.0} €) : franchise en base applicable.",
-                req.turnover_n_minus_1_eur, req.turnover_n_eur, base
+                "CA N-1 ({ca_n1:.0} €) et CA N ({ca_n:.0} €) sous le seuil de base ({base:.0} €) : franchise en base applicable."
             ),
         )
     };
@@ -326,7 +344,13 @@ pub fn check_tva_franchise(req: &TvaFranchiseRequest) -> Result<TvaFranchiseResu
 
 /// Micro-BIC / Micro-BNC thresholds and standard expense allowances — CGI art. 50-0 / 102 ter.
 pub fn calculate_micro(req: &MicroRequest) -> Result<MicroResult, String> {
-    let ca = req.annual_turnover_eur.max(0.0);
+    if req.tax_year != 2026 {
+        return Err(format!(
+            "unsupported micro tax_year {}; verified year: [2026]",
+            req.tax_year
+        ));
+    }
+    let ca = require_non_negative("annual_turnover_eur", req.annual_turnover_eur)?;
     let (threshold, abatement, article) = match req.activity {
         ActivityKind::VenteMarchandises => (203_100.0, 0.71, "50-0"),
         ActivityKind::ServicesBic => (83_600.0, 0.50, "50-0"),
@@ -354,7 +378,10 @@ pub fn calculate_micro(req: &MicroRequest) -> Result<MicroResult, String> {
 
 /// Compare PFU (flat tax) vs progressive scale (*barème* with 40% dividend abatement).
 pub fn compare_pfu_vs_bareme(req: &PfuVsBaremeRequest) -> Result<PfuVsBaremeResult, String> {
-    let div = req.gross_dividend_eur.max(0.0);
+    let div = require_non_negative("gross_dividend_eur", req.gross_dividend_eur)?;
+    if !req.marginal_ir_rate.is_finite() || !(0.0..=0.45).contains(&req.marginal_ir_rate) {
+        return Err("marginal_ir_rate must be a finite rate between 0.0 and 0.45".to_owned());
+    }
     let (social_rate, valid_from, valid_to, note) = match req.tax_year {
         2025 => (
             0.172,
@@ -379,7 +406,7 @@ pub fn compare_pfu_vs_bareme(req: &PfuVsBaremeRequest) -> Result<PfuVsBaremeResu
     let pfu_tax = round2(div * pfu_total_rate);
 
     let bareme_taxable = round2(div * 0.60);
-    let bareme_ir = round2(bareme_taxable * req.marginal_ir_rate.clamp(0.0, 0.45));
+    let bareme_ir = round2(bareme_taxable * req.marginal_ir_rate);
     let bareme_social = round2(div * social_rate);
     let bareme_total = round2(bareme_ir + bareme_social);
 
@@ -587,5 +614,62 @@ mod tests {
         assert!(micro.eligible_micro);
         assert_eq!(micro.abatement_rate, 0.34);
         assert_eq!(micro.taxable_profit_eur, 33_000.0);
+    }
+
+    #[test]
+    fn rejects_nan_negatives_and_unsupported_years() {
+        assert!(
+            calculate_ir(&IrRequest {
+                net_taxable_income_eur: f64::NAN,
+                parts: 1.0,
+                tax_year: 2026,
+            })
+            .is_err()
+        );
+        assert!(
+            calculate_is(&IsRequest {
+                fiscal_profit_eur: 10_000.0,
+                turnover_ht_eur: f64::NAN,
+                owned_75pct_by_individuals: true,
+                capital_fully_paid: true,
+                tax_year: 2026,
+            })
+            .is_err()
+        );
+        assert!(
+            calculate_is(&IsRequest {
+                fiscal_profit_eur: 10_000.0,
+                turnover_ht_eur: 100_000.0,
+                owned_75pct_by_individuals: true,
+                capital_fully_paid: true,
+                tax_year: 2020,
+            })
+            .is_err()
+        );
+        assert!(
+            check_tva_franchise(&TvaFranchiseRequest {
+                activity: ActivityKind::ServicesBic,
+                turnover_n_minus_1_eur: -1.0,
+                turnover_n_eur: 10_000.0,
+                tax_year: 2026,
+            })
+            .is_err()
+        );
+        assert!(
+            compare_pfu_vs_bareme(&PfuVsBaremeRequest {
+                gross_dividend_eur: 10_000.0,
+                marginal_ir_rate: 0.90,
+                tax_year: 2026,
+            })
+            .is_err()
+        );
+        assert!(
+            calculate_micro(&MicroRequest {
+                activity: ActivityKind::LiberaleBnc,
+                annual_turnover_eur: 10_000.0,
+                tax_year: 2025,
+            })
+            .is_err()
+        );
     }
 }

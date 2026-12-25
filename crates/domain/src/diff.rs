@@ -1,5 +1,5 @@
-//! Deterministic line- and word-level text diff for comparing two legal
-//! versions (e.g., *Loi de finances* N-1 vs N). Zero external dependencies.
+//! Deterministic line-level LCS text diff for comparing two legal versions
+//! (e.g., *Loi de finances* N-1 vs N). Zero external dependencies.
 
 use serde::{Deserialize, Serialize};
 
