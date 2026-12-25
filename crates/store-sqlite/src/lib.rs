@@ -3332,7 +3332,7 @@ fn validate_database_contents(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn fts_query(query: &str) -> Option<String> {
+pub(crate) fn fts_query(query: &str) -> Option<String> {
     let tokens: Vec<String> = query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|token| !token.is_empty())

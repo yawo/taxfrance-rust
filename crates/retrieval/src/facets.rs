@@ -59,7 +59,8 @@ impl SearchFacets {
         }
         if let Some(p) = non_empty(&self.publication_selection) {
             let meta_p = raw_metadata
-                .pointer("/meta_juri/publie")
+                .pointer("/meta_juri_admin/publi_recueil")
+                .or_else(|| raw_metadata.pointer("/meta_juri/publie"))
                 .or_else(|| raw_metadata.pointer("/meta_juri_admin/publication_recueil"))
                 .or_else(|| raw_metadata.get("publication"))
                 .and_then(Value::as_str)

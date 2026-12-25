@@ -395,13 +395,19 @@ pub(crate) async fn run_hybrid_search(
     raw_query: &str,
     limit: usize,
     facts_date: Option<NaiveDate>,
+    facets: Option<&frenchadmin_retrieval::SearchFacets>,
 ) -> Result<HybridSearchOutcome, ApiError> {
     let normalized = normalize_query(raw_query);
     let candidate_limit = (limit * 4).clamp(20, 100);
 
     let lex_hits = state
         .store
-        .search(normalized.expanded.clone(), candidate_limit, facts_date)
+        .search_with_facets(
+            normalized.expanded.clone(),
+            candidate_limit,
+            facts_date,
+            facets.cloned(),
+        )
         .await?;
     let active_space = state.store.active_embedding_space().await?;
 
@@ -688,12 +694,8 @@ async fn search(
         _ => None,
     };
 
-    let fetch_limit = if request.facets.as_ref().is_some_and(|f| !f.is_empty()) {
-        (limit * 4).clamp(limit, 50)
-    } else {
-        limit
-    };
-    let mut outcome = run_hybrid_search(&state, &query, fetch_limit, facts_date).await?;
+    let mut outcome =
+        run_hybrid_search(&state, &query, limit, facts_date, request.facets.as_ref()).await?;
     if let Some(ref facets) = request.facets
         && !facets.is_empty()
     {

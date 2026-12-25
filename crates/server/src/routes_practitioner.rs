@@ -225,7 +225,7 @@ pub async fn export_evidence_pack(
         _ => None,
     };
     let limit = req.limit.unwrap_or(8).clamp(1, 20);
-    let outcome = crate::run_hybrid_search(&state, &query, limit, facts_date).await?;
+    let outcome = crate::run_hybrid_search(&state, &query, limit, facts_date, None).await?;
     let status = state.store.database_status().await?;
     let mut warnings = outcome.warnings;
     if facts_date.is_none() {
@@ -255,7 +255,8 @@ pub async fn export_evidence_pack(
                         .and_then(Value::as_str),
                     h.version
                         .raw_metadata
-                        .pointer("/meta_juri/publie")
+                        .pointer("/meta_juri_admin/publi_recueil")
+                        .or_else(|| h.version.raw_metadata.pointer("/meta_juri/publie"))
                         .and_then(Value::as_str),
                 ),
             };

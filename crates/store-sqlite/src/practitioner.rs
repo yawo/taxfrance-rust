@@ -612,3 +612,146 @@ fn escape_like(input: &str) -> String {
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
+
+impl SqliteStore {
+    /// Lexical FTS5 search with `SearchFacets` pushed down into SQL before `LIMIT`
+    /// so filtered queries never suffer rank-50 post-filter truncation.
+    pub fn search_with_facets(
+        &self,
+        query: &str,
+        limit: usize,
+        facts_date: Option<NaiveDate>,
+        facets: Option<&frenchadmin_retrieval::SearchFacets>,
+    ) -> Result<Vec<crate::SearchHitRecord>, StoreError> {
+        let Some(facets) = facets.filter(|f| !f.is_empty()) else {
+            return self.search(query, limit, facts_date);
+        };
+        let core_corpora: Vec<String> = facets
+            .corpora
+            .iter()
+            .filter(|c| matches!(c.to_ascii_lowercase().as_str(), "legi" | "bofip" | "jade"))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !facets.corpora.is_empty() && core_corpora.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(fts_q) = crate::fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        let limit = limit.clamp(1, 100);
+        let date_filter = facts_date.map(|d| d.to_string());
+
+        let mut clauses = vec![
+            "chunk_fts MATCH ?".to_owned(),
+            "(? IS NULL OR NOT (
+               (v.validity_state = 'bounded'
+                 AND v.valid_from IS NOT NULL AND v.valid_to IS NOT NULL
+                 AND v.valid_to > v.valid_from
+                 AND (? < v.valid_from OR ? >= v.valid_to))
+               OR (v.validity_state = 'open_start'
+                 AND v.valid_from IS NULL AND v.valid_to IS NOT NULL
+                 AND ? >= v.valid_to)
+               OR (v.validity_state = 'open_end'
+                 AND v.valid_from IS NOT NULL AND v.valid_to IS NULL
+                 AND ? < v.valid_from)
+             ))"
+            .to_owned(),
+        ];
+        let mut binds: Vec<rusqlite::types::Value> = vec![
+            rusqlite::types::Value::Text(fts_q),
+            date_filter
+                .clone()
+                .map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            date_filter
+                .clone()
+                .map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            date_filter
+                .clone()
+                .map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            date_filter
+                .clone()
+                .map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+            date_filter
+                .clone()
+                .map_or(rusqlite::types::Value::Null, rusqlite::types::Value::Text),
+        ];
+
+        if !core_corpora.is_empty() {
+            let ph = core_corpora
+                .iter()
+                .map(|_| "?")
+                .collect::<Vec<_>>()
+                .join(",");
+            clauses.push(format!("d.corpus IN ({ph})"));
+            for c in core_corpora {
+                binds.push(rusqlite::types::Value::Text(c));
+            }
+        }
+        let push_like = |clauses: &mut Vec<String>,
+                         binds: &mut Vec<rusqlite::types::Value>,
+                         expr: &str,
+                         val: &Option<String>| {
+            if let Some(s) = val.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                clauses.push(format!("lower(coalesce({expr}, '')) LIKE ? ESCAPE '\\'"));
+                binds.push(rusqlite::types::Value::Text(format!(
+                    "%{}%",
+                    escape_like(&s.to_lowercase())
+                )));
+            }
+        };
+        push_like(
+            &mut clauses,
+            &mut binds,
+            "coalesce(json_extract(v.raw_metadata, '$.meta_juri.juridiction'), json_extract(v.raw_metadata, '$.jurisdiction'))",
+            &facets.jurisdiction,
+        );
+        push_like(
+            &mut clauses,
+            &mut binds,
+            "coalesce(json_extract(v.raw_metadata, '$.meta_juri_admin.formation'), json_extract(v.raw_metadata, '$.formation'))",
+            &facets.formation,
+        );
+        push_like(
+            &mut clauses,
+            &mut binds,
+            "coalesce(json_extract(v.raw_metadata, '$.meta_juri_admin.publi_recueil'), json_extract(v.raw_metadata, '$.meta_juri.publie'), json_extract(v.raw_metadata, '$.meta_juri_admin.publication_recueil'), json_extract(v.raw_metadata, '$.publication'))",
+            &facets.publication_selection,
+        );
+        push_like(
+            &mut clauses,
+            &mut binds,
+            "coalesce(json_extract(v.raw_metadata, '$.meta_juri.solution'), json_extract(v.raw_metadata, '$.solution'))",
+            &facets.outcome,
+        );
+
+        let sql = format!(
+            "SELECT c.chunk_pk, bm25(chunk_fts) AS rank
+             FROM chunk_fts
+             JOIN chunk c ON c.chunk_pk = chunk_fts.chunk_pk
+             JOIN text_unit u ON u.unit_pk = c.unit_pk
+             JOIN document_version v ON v.version_pk = u.version_pk
+             JOIN legal_document d ON d.document_pk = u.document_pk
+             WHERE {}
+             ORDER BY rank
+             LIMIT ?",
+            clauses.join(" AND ")
+        );
+        binds.push(rusqlite::types::Value::Integer(limit as i64));
+
+        let pairs = self.with_conn(|conn| {
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(binds), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
+        })?;
+        let mut hits = Vec::new();
+        for (chunk_pk, rank) in pairs {
+            if let Some(hit) = self.load_search_hit_by_chunk_id(&chunk_pk, facts_date, rank)? {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+}

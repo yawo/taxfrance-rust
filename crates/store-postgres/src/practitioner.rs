@@ -604,3 +604,87 @@ fn escape_like(input: &str) -> String {
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
+
+impl PostgresStore {
+    /// Lexical French FTS search with `SearchFacets` pushed down into SQL before `LIMIT`
+    /// so filtered queries never suffer rank-50 post-filter truncation.
+    pub async fn search_full_with_facets(
+        &self,
+        query: &str,
+        limit: usize,
+        facts_date: Option<NaiveDate>,
+        facets: Option<&frenchadmin_retrieval::SearchFacets>,
+    ) -> Result<Vec<crate::extensions::PgSearchHitFull>, PgStoreError> {
+        let Some(facets) = facets.filter(|f| !f.is_empty()) else {
+            return self.search_full(query, limit, facts_date).await;
+        };
+        let core_corpora: Vec<String> = facets
+            .corpora
+            .iter()
+            .filter(|c| matches!(c.to_ascii_lowercase().as_str(), "legi" | "bofip" | "jade"))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !facets.corpora.is_empty() && core_corpora.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cap = limit.clamp(1, 100) as i64;
+        let like_opt = |v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("%{}%", escape_like(s)))
+        };
+        let jur = like_opt(&facets.jurisdiction);
+        let form = like_opt(&facets.formation);
+        let pub_sel = like_opt(&facets.publication_selection);
+        let out = like_opt(&facets.outcome);
+        let corpora_opt: Option<Vec<String>> = (!core_corpora.is_empty()).then_some(core_corpora);
+
+        let rows = self
+            .client
+            .query(
+                "SELECT c.chunk_pk,
+                        ts_rank_cd(s.search_vector, plainto_tsquery('french', $1), 1)::double precision AS rank
+                 FROM chunk_search_text s
+                 JOIN chunk c ON c.chunk_pk = s.chunk_pk
+                 JOIN text_unit u ON u.unit_pk = c.unit_pk
+                 JOIN document_version v ON v.version_pk = u.version_pk
+                 JOIN legal_document d ON d.document_pk = u.document_pk
+                 WHERE s.search_vector @@ plainto_tsquery('french', $1)
+                   AND ($2::date IS NULL OR NOT (
+                     (v.validity_state = 'bounded'
+                       AND v.valid_from IS NOT NULL AND v.valid_to IS NOT NULL
+                       AND v.valid_to > v.valid_from
+                       AND ($2::date < v.valid_from OR $2::date >= v.valid_to))
+                     OR (v.validity_state = 'open_start'
+                       AND v.valid_from IS NULL AND v.valid_to IS NOT NULL
+                       AND $2::date >= v.valid_to)
+                     OR (v.validity_state = 'open_end'
+                       AND v.valid_from IS NOT NULL AND v.valid_to IS NULL
+                       AND $2::date < v.valid_from)
+                   ))
+                   AND ($3::text[] IS NULL OR d.corpus = ANY($3::text[]))
+                   AND ($4::text IS NULL OR coalesce(v.raw_metadata #>> '{meta_juri,juridiction}', v.raw_metadata ->> 'jurisdiction', '') ILIKE $4 ESCAPE '\\')
+                   AND ($5::text IS NULL OR coalesce(v.raw_metadata #>> '{meta_juri_admin,formation}', v.raw_metadata ->> 'formation', '') ILIKE $5 ESCAPE '\\')
+                   AND ($6::text IS NULL OR coalesce(v.raw_metadata #>> '{meta_juri_admin,publi_recueil}', v.raw_metadata #>> '{meta_juri,publie}', v.raw_metadata #>> '{meta_juri_admin,publication_recueil}', v.raw_metadata ->> 'publication', '') ILIKE $6 ESCAPE '\\')
+                   AND ($7::text IS NULL OR coalesce(v.raw_metadata #>> '{meta_juri,solution}', v.raw_metadata ->> 'solution', '') ILIKE $7 ESCAPE '\\')
+                 ORDER BY rank DESC, c.chunk_pk ASC
+                 LIMIT $8",
+                &[&query, &facts_date, &corpora_opt, &jur, &form, &pub_sel, &out, &cap],
+            )
+            .await?;
+
+        let mut hits = Vec::new();
+        for row in rows {
+            let chunk_pk: Uuid = row.get("chunk_pk");
+            let rank: f64 = row.get("rank");
+            if let Some(hit) = self
+                .load_search_hit_by_chunk_id(&chunk_pk.to_string(), facts_date, rank)
+                .await?
+            {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+}

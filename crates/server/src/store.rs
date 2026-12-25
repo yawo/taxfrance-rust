@@ -229,13 +229,29 @@ impl AppStore {
         limit: usize,
         facts_date: Option<NaiveDate>,
     ) -> Result<Vec<SearchHitRecord>, AppStoreError> {
+        self.search_with_facets(query, limit, facts_date, None)
+            .await
+    }
+
+    pub async fn search_with_facets(
+        &self,
+        query: String,
+        limit: usize,
+        facts_date: Option<NaiveDate>,
+        facets: Option<frenchadmin_retrieval::SearchFacets>,
+    ) -> Result<Vec<SearchHitRecord>, AppStoreError> {
         match self {
             Self::Sqlite(store) => {
                 let s = store.clone();
-                Ok(blocking_sqlite(move || s.search(&query, limit, facts_date)).await?)
+                Ok(blocking_sqlite(move || {
+                    s.search_with_facets(&query, limit, facts_date, facets.as_ref())
+                })
+                .await?)
             }
             Self::Postgres(pg) => {
-                let hits = pg.search_full(&query, limit, facts_date).await?;
+                let hits = pg
+                    .search_full_with_facets(&query, limit, facts_date, facets.as_ref())
+                    .await?;
                 Ok(hits.into_iter().map(pg_hit_to_record).collect())
             }
         }

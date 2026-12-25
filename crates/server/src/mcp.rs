@@ -805,7 +805,8 @@ fn build_mcp_evidence_pack(
                         .and_then(Value::as_str),
                     h.version
                         .raw_metadata
-                        .pointer("/meta_juri/publie")
+                        .pointer("/meta_juri_admin/publi_recueil")
+                        .or_else(|| h.version.raw_metadata.pointer("/meta_juri/publie"))
                         .and_then(Value::as_str),
                 ),
             };

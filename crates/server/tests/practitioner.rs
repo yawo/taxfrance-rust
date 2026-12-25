@@ -478,3 +478,125 @@ async fn practitioner_endpoints_work_end_to_end() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn search_facets_prefilter_in_sql_without_rank50_truncation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("facets.sqlite3")).unwrap();
+    store.migrate().unwrap();
+
+    // Seed 60 matching LEGI articles (exceeds old rank-50 post-filter window).
+    for i in 0..60 {
+        let id = format!("LEGIARTI00000001{i:04}");
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<ARTICLE><META><META_COMMUN><ID>{id}</ID><NATURE>Article</NATURE><ORIGINE>LEGI</ORIGINE><URL>x/{id}.xml</URL></META_COMMUN>
+<META_SPEC><META_ARTICLE><NUM>{i}</NUM><ETAT>VIGUEUR</ETAT><DATE_DEBUT>2020-01-01</DATE_DEBUT><DATE_FIN>2999-01-01</DATE_FIN></META_ARTICLE></META_SPEC></META>
+<BLOC_TEXTUEL><CONTENU><p>abus de droit fiscal impot societes {id}</p></CONTENU></BLOC_TEXTUEL></ARTICLE>"#
+        );
+        let bytes = xml.as_bytes();
+        let dig = Sha256Digest::of_bytes(bytes);
+        let art = SourceArtifact {
+            artifact_id: frenchadmin_domain::ArtifactId::from_digest(dig),
+            corpus: Corpus::Legi,
+            source_key: format!("{id}.xml"),
+            source_url: format!("https://example.invalid/{id}.xml"),
+            source_digest: None,
+            sha256: dig,
+            byte_length: bytes.len() as u64,
+            retrieved_at: Utc::now(),
+            source_published_at: None,
+            license_id: "etalab-2.0".to_owned(),
+            local_path: format!("fixtures/{id}.xml"),
+        };
+        let rep = parse_member(
+            Corpus::Legi,
+            bytes,
+            &format!("{id}.xml"),
+            &art,
+            Utc::now(),
+            &ChunkSpec::default(),
+            &ParseLimits::default(),
+        )
+        .unwrap();
+        store.put_source(&art).unwrap();
+        for doc in &rep.documents {
+            store.put_parsed_document(doc).unwrap();
+        }
+    }
+
+    // Seed 1 JADE decision matching the query and specific jurisprudence facets.
+    let jade_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<TEXTE_JURI_ADMIN>
+  <META>
+    <META_COMMUN><ID>CETATEXT000099990001</ID><NATURE>ARRET</NATURE><ORIGINE>CETAT</ORIGINE><URL>x/jade.xml</URL></META_COMMUN>
+    <META_SPEC>
+      <META_JURI>
+        <JURIDICTION>Conseil d'Etat</JURIDICTION>
+        <DATE_DEC>2024-05-10</DATE_DEC>
+        <SOLUTION>Annulation</SOLUTION>
+      </META_JURI>
+      <META_JURI_ADMIN>
+        <FORMATION>Pleniere fiscale</FORMATION>
+        <PUBLI_RECUEIL>A</PUBLI_RECUEIL>
+      </META_JURI_ADMIN>
+    </META_SPEC>
+  </META>
+  <BLOC_TEXTUEL><CONTENU><p>abus de droit fiscal</p></CONTENU></BLOC_TEXTUEL>
+</TEXTE_JURI_ADMIN>"#;
+    let dig = Sha256Digest::of_bytes(jade_xml);
+    let art = SourceArtifact {
+        artifact_id: frenchadmin_domain::ArtifactId::from_digest(dig),
+        corpus: Corpus::Jade,
+        source_key: "jade.xml".to_owned(),
+        source_url: "https://example.invalid/jade.xml".to_owned(),
+        source_digest: None,
+        sha256: dig,
+        byte_length: jade_xml.len() as u64,
+        retrieved_at: Utc::now(),
+        source_published_at: None,
+        license_id: "etalab-2.0".to_owned(),
+        local_path: "fixtures/jade.xml".to_owned(),
+    };
+    let rep = parse_member(
+        Corpus::Jade,
+        jade_xml,
+        "jade.xml",
+        &art,
+        Utc::now(),
+        &ChunkSpec::default(),
+        &ParseLimits::default(),
+    )
+    .unwrap();
+    store.put_source(&art).unwrap();
+    for doc in &rep.documents {
+        store.put_parsed_document(doc).unwrap();
+    }
+
+    let app = router(AppState::new(store));
+    let (st, res) = send_json(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/search")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "query": "abus de droit fiscal",
+                    "limit": 5,
+                    "facets": {
+                        "corpora": ["jade"],
+                        "jurisdiction": "conseil",
+                        "publication_selection": "A"
+                    }
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let hits = res["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["document"]["source_id"], "CETATEXT000099990001");
+}

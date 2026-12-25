@@ -48,12 +48,14 @@ pub(crate) async fn search_debug(
         Some(value) if !value.trim().is_empty() => Some(parse_date(value)?),
         _ => None,
     };
-    let fetch_limit = if request.facets.as_ref().is_some_and(|f| !f.is_empty()) {
-        (limit * 4).clamp(limit, 50)
-    } else {
-        limit
-    };
-    let mut outcome = crate::run_hybrid_search(&state, &raw_query, fetch_limit, facts_date).await?;
+    let mut outcome = crate::run_hybrid_search(
+        &state,
+        &raw_query,
+        limit,
+        facts_date,
+        request.facets.as_ref(),
+    )
+    .await?;
     if let Some(ref facets) = request.facets
         && !facets.is_empty()
     {
@@ -88,7 +90,8 @@ pub(crate) async fn search_debug(
                         .and_then(Value::as_str),
                     hit.version
                         .raw_metadata
-                        .pointer("/meta_juri/publie")
+                        .pointer("/meta_juri_admin/publi_recueil")
+                        .or_else(|| hit.version.raw_metadata.pointer("/meta_juri/publie"))
                         .and_then(Value::as_str),
                 ),
             };
