@@ -484,7 +484,7 @@ For fast cloud deployments without CPU ONNX bottlenecks, opt in explicitly with 
 - Uses an isolated space (`vertex-gemini-embedding-001-1024`, `runtime: "vertex-ai"`, `sparse: []` — empty sparse queries are skipped while PostgreSQL French GIN handles lexical retrieval in RRF).
 - Retries transient `429`/`5xx` with exponential backoff and adaptively splits batches on HTTP `400` token-limit errors.
 - **Measured speedup on 7,385 chunks:** **`479s` (`7m59s`)** on a `1 vCPU / 1 GiB` Cloud Run Job (vs. ~3.5 hours estimated on `4 vCPU` CPU `batch=1` BGE-M3 ONNX).
-- **Privacy note:** public corpus chunks (LEGI/JADE/BOFiP) are open data; when enabled on `serve`, search query text is sent over HTTPS to `https://<location>-aiplatform.googleapis.com` inside your own GCP project under enterprise IAM terms (never the consumer Gemini API).
+- **Privacy note:** public corpus chunks (LEGI/JADE/BOFiP) are open data; when `FRENCHADMIN_EMBED_PROVIDER=vertex` is opted in on `serve`, search query text is sent over HTTPS to `https://<location>-aiplatform.googleapis.com` inside your own GCP project under enterprise IAM terms (a startup `WARN` is logged whenever enabled; use local `onnx` to keep query embeddings strictly on-device). For `gemini-decision-2`, Vertex AI IAM is the default endpoint; setting `GEMINI_API_KEY` (Secret Manager) is a user-approved workaround for Vertex Public Preview `HTTP 429` exhaustion that routes strictly DB-verified public corpus units through `generativelanguage.googleapis.com/v1beta/decisions`.
 
 ### Hybrid Retrieval Pipeline (`POST /api/v1/search` & `/api/v1/search/debug`)
 
@@ -664,7 +664,7 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
 | **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00006-x9m`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`, `--enable-builtin-metrics=false`), `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `/models` mount removed, TCP `startupProbe` on `8080`, `iap-enabled: true` |
 | **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **10,520** docs / **37,828** chunks (**6,377** BOFiP stock, **4,009** LEGI, **134** JADE), **156,637** edges, **203,508** mentions, **925** review items, and **37,828** active Vertex AI `1024`-dim vectors (`integrity: "ok"`, DB `1,091 MB`) |
-| **Automation & Alerts** | `frenchadmin-daily-sync` + 4 alert policies | Cloud Scheduler `30 4 * * *` `Europe/Paris` (`AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`); Cloud Monitoring email alerts (`5xx`, SQL CPU > 80%, SQL Disk > 80%, sync job failure) + existing `€20/mo` account budget |
+| **Automation & Alerts** | `frenchadmin-daily-sync` + 4 alert policies | Cloud Scheduler `30 4 * * *` `Europe/Paris` (`AUTO_DISCOVER=1`, `TAX_ONLY=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`, verified auto-run `klcl2`); Cloud Monitoring email alerts (`5xx`, SQL CPU > 80%, SQL Disk > 80%, sync job failure) + `€30/mo` account budget |
 | **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
 | **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:23b7a0b` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
 | **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; fallback local ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`) |
@@ -774,7 +774,7 @@ gcloud run services update-traffic frenchadmin-api \
 
 - **Full historical DILA dumps:** `Freemium_legi_global` (`1.26 GB`) and `Freemium_jade_global` (`1.32 GB`) require sizing `frenchadmin-pg` above `db-g1-small` (`1.7 GB RAM`).
 - **EU residency (optional):** run [deploy/migrate_region.sh](deploy/migrate_region.sh) `--target-region europe-west9` (Paris; `dry-run` default) before storing real GDPR-regulated client dossiers.
-- **GitHub CI & decider calibration:** resolve the GitHub Actions billing block on `yawo/taxfrance-rust` (all 223 tests + live `pgvector:pg17` conformance passed locally), and collect human-signed labels in `eval/decider-labels.jsonl` before enabling ML auto-accept thresholds.
+- **GitHub CI & decider calibration:** `yawo/taxfrance-rust` is temporarily **`PUBLIC`** for free GitHub Actions (`Rust CI` passing green; switch back to `PRIVATE` after dev). Live `gemini-decision-2` silver eval (`eval/decider-silver-*`, `n=99` real corpus excerpts, **`agent_silver_eval`**, NOT lawyer-adjudicated ground truth) scored `99/99` (`approved: true`, `wilson_lower_95: 0.9729`, `ece: 0.0253`, owner review deferred).
 - **Retrieval smoke eval (`eval/retrieval-queries.json`, `n=10`, non-lawyer-signed):** Post-BOFiP-stock **`hybrid_rrf`** hit **`Recall@10 = 10/10 (1.00)` / `MRR@10 = 1.000`** (up from `5/10` / `0.375` pre-BOFiP-stock; `lexical_fts`: `9/10` / `0.900`).
 
 ### Verified Rollout Gotchas (Fixed in Repo Files)

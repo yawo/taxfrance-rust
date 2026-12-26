@@ -379,7 +379,7 @@ If Option B is selected:
 | Cloud Run Jobs | `frenchadmin-init` (schema **v6** + `pgvector`), `frenchadmin-ingest` (`frenchadmin-ingest-cr7pc` succeeded — full BOFiP stock + batched `crossref-index` in **`2m37s`** + Vertex AI embed), `frenchadmin-embed` (standalone backfill job) |
 | Cloud Scheduler | `frenchadmin-daily-sync` (`30 4 * * *`, `Europe/Paris`, `ENABLED`, invokes `frenchadmin-ingest:run` as `frenchadmin-run` with `roles/run.invoker`, `AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`) |
 | Cloud Monitoring | Channel `projects/crmhotep-482020/notificationChannels/8630983485558955683` (`thepastorsun@gmail.com`) + 4 alert policies: API `5xx` (`637645651976974968`), Cloud SQL CPU > 80% (`14617466720818679749`), Cloud SQL Disk > 80% (`5330272002710640477`), Sync Job Failure (`5330272002710640194`) |
-| Billing Budget | Existing account-wide budget `cloud run` (`1433553f-a97f-4f61-925f-6ffebecf8db4`, **`€20/mo`**, `50%`/`90%`/`100%` thresholds; `billingbudgets.googleapis.com` enabled) |
+| Billing Budget | Existing account-wide budget `cloud run` (`1433553f-a97f-4f61-925f-6ffebecf8db4`, **`€30/mo`**, `50%`/`90%`/`100%` thresholds; `billingbudgets.googleapis.com` enabled) |
 | Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks, **DB size `1,091 MB`**) |
 | Cloud SQL Connection | `crmhotep-482020:us-west1:frenchadmin-pg` (accessed strictly via Auth Proxy v2 sidecar on `127.0.0.1:5432`) |
 | Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:23b7a0b` (`:latest`; prior `:8bcd93e` / `00005-kzc`, `:de01dce` / `00004-xfz`, `:c794f56` / `00002-nf8`) |
@@ -477,14 +477,14 @@ If Option B is selected:
 10. **`cloud-sql-proxy` built-in metrics warning (fixed in `:23b7a0b`):** Silenced across `service.yaml`, `init-job.yaml`, `ingest-job.yaml`, and `embed-job.yaml` via `--enable-builtin-metrics=false`.
 11. **Gemini Decision 2 endpoint specifics:** Served on the **global** Vertex AI Decisions endpoint (`https://aiplatform.googleapis.com/v1beta1/projects/<PROJECT>/locations/global/decisions`, NOT regional `us-west1` which returns `501 UNIMPLEMENTED`), using `instructions` (all types) and `criteria` (object for `choice`, ordered array for `score`).
 12. **Multi-container `gcloud run jobs execute --update-env-vars`:** Requires `--container=frenchadmin` and `gcloud beta run jobs execute` when combined with `--wait`.
-13. **GitHub Actions billing block:** `rust-ci.yml` fails in ~9s before steps start due to a GitHub account payment/spending-limit block (not a code failure); all 223 workspace tests + live `pgvector:pg17` conformance passed locally.
+13. **GitHub Actions CI (resolved):** `yawo/taxfrance-rust` was switched to `PUBLIC` for free GitHub Actions (`Rust CI` passing green; remember to switch back to `PRIVATE` once development wraps up).
 
 ### Remaining Human / Cost-Gated Steps
 
 1. **Full historical DILA dumps:** `Freemium_legi_global_20261108-140000.tar.gz` (`1.26 GB`) and `Freemium_jade_global_20261108-140000.tar.gz` (`1.32 GB`) exist — ingesting them requires sizing `frenchadmin-pg` up above `db-g1-small` (`1.7 GB RAM`).
-2. **Existing billing budget threshold:** Account-wide `cloud run` budget is `€20/month` (`50%`/`90%`/`100%`) — adjust in Cloud Billing if needed for Cloud SQL + daily Vertex AI usage.
+2. **Billing budget:** Account-wide `cloud run` budget raised from `€20/month` → **`€30/month`** (`50%`/`90%`/`100%`).
 3. **EU residency migration (before real client dossiers):** Run [deploy/migrate_region.sh](deploy/migrate_region.sh) `--target-region europe-west9 --apply` (Paris; `europe-west1` Belgium also verified HTTP 200 for `gemini-embedding-001`) once you approve region & downtime/cost.
-4. **GitHub CI billing & parent repo:** Clear the GitHub Actions billing block on `yawo/taxfrance-rust` and decide whether to push parent `/home/yawo/code/frenchadmin` commit `9f5045a` (removal of `rust/`) / retire the legacy Python app.
+4. **GitHub CI & legacy Python repo:** `yawo/taxfrance-rust` is temporarily `PUBLIC` with green `Rust CI` (switch back to `PRIVATE` after dev). Parent repo `yawo/frenchadmin` pushed commit `9f5045a` removing `rust/` (161 files deleted).
 5. **Human-signed decider labels:** Populate `eval/decider-labels.jsonl` and run `frenchadmin eval decider` before enabling ML auto-acceptance thresholds (`calibration_approved` stays `false` by default).
 6. **Retrieve tokens locally when needed** (never commit or paste into logs):
    ```bash

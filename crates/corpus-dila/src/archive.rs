@@ -771,11 +771,7 @@ fn map_zip_error(error: zip::result::ZipError) -> ArchiveError {
 }
 
 fn is_archive_root_dir(raw: &str) -> bool {
-    !raw.is_empty()
-        && !raw.starts_with('/')
-        && !raw.contains('\\')
-        && !raw.contains('\0')
-        && raw.split('/').all(|part| part.is_empty() || part == ".")
+    raw == "." || raw == "./"
 }
 
 /// Normalize an archive member path and reject traversal or ambiguous names.
@@ -1322,12 +1318,16 @@ mod tests {
         assert_eq!(report.members.len(), 2);
 
         // Non-directory root dot entries must still be rejected.
-        let dot_file = tar_gz(&[("./", b"x", EntryType::Regular)]);
-        let dot_path = write_archive(&dir, "dot-file.tar.gz", &dot_file);
+        let bad = tar_gz(&[("./", b"x", EntryType::Regular)]);
+        let bad_path = write_archive(&dir, "bad-dot.tar.gz", &bad);
         assert!(matches!(
-            extract_tar_gz(&dot_path, &ArchiveLimits::default(), &store(&dir)).unwrap_err(),
+            extract_tar_gz(&bad_path, &ArchiveLimits::default(), &store(&dir)).unwrap_err(),
             ArchiveError::UnsafePath { .. }
         ));
+        assert!(is_archive_root_dir("."));
+        assert!(is_archive_root_dir("./"));
+        assert!(!is_archive_root_dir(".//."));
+        assert!(!is_archive_root_dir("././"));
     }
 
     #[test]

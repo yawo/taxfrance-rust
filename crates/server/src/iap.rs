@@ -231,6 +231,9 @@ impl IapVerifier {
         if claims.email_verified == Some(false) {
             return Err(IapError::InvalidToken("email is not verified"));
         }
+        // Note: Google Cloud Run IAP omits `email_verified` on some valid
+        // Google-asserted tokens (`iss == "https://cloud.google.com/iap"`), so
+        // missing claims are accepted while explicit `false` is rejected.
         let email = claims
             .email
             .as_deref()
@@ -315,7 +318,7 @@ struct IapClaims {
 }
 
 fn fetch_jwks_https() -> Result<Vec<u8>, IapError> {
-    let output = Command::new("curl")
+    let mut child = Command::new("curl")
         .args([
             "--proto",
             "=https",
@@ -323,28 +326,32 @@ fn fetch_jwks_https() -> Result<Vec<u8>, IapError> {
             "--fail",
             "--silent",
             "--show-error",
+            "--connect-timeout",
+            "3",
             "--max-time",
             "5",
+            "--max-redirs",
+            "0",
             "--max-filesize",
             &MAX_JWKS_BYTES.to_string(),
             IAP_JWKS_URL,
         ])
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| IapError::JwksUnavailable(format!("spawn curl: {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let (stdout, stderr, status) =
+        crate::vertex_embed::read_child_stdout_bounded(&mut child, MAX_JWKS_BYTES)
+            .map_err(|e| IapError::JwksUnavailable(e.to_string()))?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         return Err(IapError::JwksUnavailable(format!(
             "curl exited {}: {}",
-            output.status,
+            status,
             stderr.trim()
         )));
     }
-    if output.stdout.len() > MAX_JWKS_BYTES {
-        return Err(IapError::JwksUnavailable(
-            "JWKS response exceeded size cap".to_owned(),
-        ));
-    }
-    Ok(output.stdout)
+    Ok(stdout)
 }
 
 pub fn parse_jwk_set(json_bytes: &[u8]) -> Result<HashMap<String, VerifyingKey>, IapError> {

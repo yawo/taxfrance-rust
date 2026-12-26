@@ -10,7 +10,7 @@
 //!   (`https://<location>-aiplatform.googleapis.com/...`) using IAM auth from
 //!   the Cloud Run metadata server (no API keys stored).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
@@ -283,6 +283,10 @@ impl Embedder for VertexEmbedder {
 
 pub(crate) fn is_safe_segment(s: &str, allow_colon: bool) -> bool {
     !s.is_empty()
+        && s != "."
+        && !s.contains("..")
+        && !s.starts_with('.')
+        && !s.ends_with('.')
         && s.bytes().all(|b| {
             b.is_ascii_alphanumeric()
                 || b == b'-'
@@ -348,29 +352,81 @@ fn parse_predict_response(
     Ok(out)
 }
 
+const MAX_METADATA_BYTES: usize = 64 * 1024;
+const MAX_HTTPS_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) fn read_child_stdout_bounded(
+    child: &mut std::process::Child,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), VectorError> {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut out_handle = child.stdout.take();
+    let mut err_handle = child.stderr.take();
+    let err_thread = std::thread::spawn(move || {
+        if let Some(mut s) = err_handle.take() {
+            let _ = s.by_ref().take(64 * 1024).read_to_end(&mut stderr);
+        }
+        stderr
+    });
+    let mut exceeded = false;
+    if let Some(mut s) = out_handle.take() {
+        let limit = (max_bytes as u64).saturating_add(1);
+        s.by_ref()
+            .take(limit)
+            .read_to_end(&mut stdout)
+            .map_err(|e| VectorError::RuntimeUnavailable(format!("read curl stdout: {e}")))?;
+        if stdout.len() > max_bytes {
+            exceeded = true;
+            let _ = child.kill();
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|e| VectorError::RuntimeUnavailable(format!("wait curl: {e}")))?;
+    let stderr = err_thread.join().unwrap_or_default();
+    if exceeded {
+        return Err(VectorError::RuntimeUnavailable(format!(
+            "HTTP response exceeded size cap of {max_bytes} bytes"
+        )));
+    }
+    Ok((stdout, stderr, status))
+}
+
 pub(crate) fn fetch_metadata_token() -> Result<(String, Duration), VectorError> {
-    let output = Command::new("curl")
+    // Uses curl with strict connect/total/size caps to avoid pulling a second HTTP/TLS
+    // stack into the workspace while bounding memory even for chunked responses.
+    let mut child = Command::new("curl")
         .args([
             "--fail",
             "--silent",
             "--show-error",
+            "--connect-timeout",
+            "3",
             "--max-time",
             "5",
+            "--max-redirs",
+            "0",
+            "--max-filesize",
+            &MAX_METADATA_BYTES.to_string(),
             "-H",
             "Metadata-Flavor: Google",
             METADATA_TOKEN_URL,
         ])
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| VectorError::RuntimeUnavailable(format!("spawn curl (metadata): {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let (stdout, stderr, status) = read_child_stdout_bounded(&mut child, MAX_METADATA_BYTES)?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         return Err(VectorError::RuntimeUnavailable(format!(
             "metadata token fetch failed ({}): {}",
-            output.status,
+            status,
             stderr.trim()
         )));
     }
-    let v: Value = serde_json::from_slice(&output.stdout)
+    let v: Value = serde_json::from_slice(&stdout)
         .map_err(|e| VectorError::RuntimeUnavailable(format!("metadata token JSON: {e}")))?;
     let token = v
         .get("access_token")
@@ -430,22 +486,26 @@ pub(crate) fn post_json_https(
     bearer_token: &str,
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), VectorError> {
-    post_json_https_with_header(
+    post_json_https_with_header_timeout(
         url,
         "Authorization",
         &format!("Bearer {bearer_token}"),
         body,
+        60,
     )
 }
 
-pub(crate) fn post_json_https_with_header(
+pub(crate) fn post_json_https_with_header_timeout(
     url: &str,
     header_name: &str,
     header_value: &str,
     body: &[u8],
+    timeout_secs: u64,
 ) -> Result<(u16, Vec<u8>), VectorError> {
     let hdr = TempHeaderFile::create(header_name, header_value)?;
     let hdr_arg = format!("@{}", hdr.0.display());
+    let timeout_arg = timeout_secs.clamp(1, 120).to_string();
+    let max_size_arg = MAX_HTTPS_RESPONSE_BYTES.to_string();
     let mut child = Command::new("curl")
         .args([
             "--proto",
@@ -453,8 +513,14 @@ pub(crate) fn post_json_https_with_header(
             "--tlsv1.2",
             "--silent",
             "--show-error",
+            "--connect-timeout",
+            "10",
             "--max-time",
-            "60",
+            &timeout_arg,
+            "--max-redirs",
+            "0",
+            "--max-filesize",
+            &max_size_arg,
             "--header",
             &hdr_arg,
             "--data-binary",
@@ -474,29 +540,28 @@ pub(crate) fn post_json_https_with_header(
             .write_all(body)
             .map_err(|e| VectorError::RuntimeUnavailable(format!("write curl stdin: {e}")))?;
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| VectorError::RuntimeUnavailable(format!("wait curl (vertex): {e}")))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    let (stdout, stderr, status_exit) =
+        read_child_stdout_bounded(&mut child, MAX_HTTPS_RESPONSE_BYTES)?;
+    if !status_exit.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
         return Err(VectorError::RuntimeUnavailable(format!(
             "curl exited {}: {}",
-            output.status,
+            status_exit,
             stderr.trim()
         )));
     }
-    let Some(split) = output.stdout.iter().rposition(|&b| b == b'\n') else {
+    let Some(split) = stdout.iter().rposition(|&b| b == b'\n') else {
         return Err(VectorError::RuntimeUnavailable(
             "unexpected curl output without HTTP status".to_owned(),
         ));
     };
-    let status_str = std::str::from_utf8(&output.stdout[split + 1..])
+    let status_str = std::str::from_utf8(&stdout[split + 1..])
         .map_err(|_| VectorError::RuntimeUnavailable("invalid HTTP status utf8".to_owned()))?
         .trim();
     let status = status_str.parse::<u16>().map_err(|_| {
         VectorError::RuntimeUnavailable(format!("invalid HTTP status {status_str:?}"))
     })?;
-    Ok((status, output.stdout[..split].to_vec()))
+    Ok((status, stdout[..split].to_vec()))
 }
 
 #[cfg(test)]
@@ -518,6 +583,11 @@ mod tests {
             "https://us-west1-aiplatform.googleapis.com/v1/projects/crmhotep-482020/locations/us-west1/publishers/google/models/gemini-embedding-001:predict"
         );
         assert!(VertexEmbedConfig::new("bad/proj", "us-west1", "m", "s", "c").is_err());
+        assert!(VertexEmbedConfig::new("..", "us-west1", "m", "s", "c").is_err());
+        assert!(VertexEmbedConfig::new(".", "us-west1", "m", "s", "c").is_err());
+        assert!(VertexEmbedConfig::new("a..b", "us-west1", "m", "s", "c").is_err());
+        assert!(VertexEmbedConfig::new(".hidden", "us-west1", "m", "s", "c").is_err());
+        assert!(VertexEmbedConfig::new("proj.", "us-west1", "m", "s", "c").is_err());
         assert!(VertexEmbedConfig::new("ok", "us-west1?x=1", "m", "s", "c").is_err());
     }
 

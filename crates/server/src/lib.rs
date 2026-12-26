@@ -317,7 +317,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 fn required_role(method: &axum::http::Method, path: &str) -> Role {
-    if path == "/metrics" {
+    if path == "/metrics" || path == "/api/v1/decisions/public-ingest" {
         Role::Admin
     } else if path.starts_with("/api/v1/notes") || path.starts_with("/api/v1/dossiers") {
         // Private cabinet notes and client dossiers are restricted to Reviewer+ for ALL methods.
@@ -325,9 +325,7 @@ fn required_role(method: &axum::http::Method, path: &str) -> Role {
     } else if matches!(
         method,
         &axum::http::Method::POST | &axum::http::Method::DELETE
-    ) && (path.starts_with("/api/v1/reviews/")
-        || path.starts_with("/api/v1/watchlists")
-        || path == "/api/v1/decisions/public-ingest")
+    ) && (path.starts_with("/api/v1/reviews/") || path.starts_with("/api/v1/watchlists"))
     {
         Role::Reviewer
     } else {
@@ -398,10 +396,11 @@ async fn require_auth(State(state): State<AppState>, mut request: Request, next:
                 },
             ),
             Err(iap::IapError::EmailNotAllowed(email)) => {
+                tracing::warn!(email = %email, "IAP account rejected: not in role allowlist");
                 return ApiError::new(
                     StatusCode::FORBIDDEN,
                     "IAP_EMAIL_NOT_ALLOWED",
-                    format!("Google account {email} is not in the IAP allowlist"),
+                    "Google account is not in the IAP allowlist",
                 )
                 .into_response();
             }
@@ -479,6 +478,15 @@ pub async fn serve_app_store(
     let rbac = RbacTokens::from_env();
     let decider: Option<Arc<dyn frenchadmin_decider::HostedJevAdapter>> =
         google_decider::GoogleDecisionAdapter::from_env().map(|d| Arc::new(d) as _);
+    if std::env::var("FRENCHADMIN_EMBED_PROVIDER")
+        .ok()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("vertex"))
+        && embedder.is_some()
+    {
+        tracing::warn!(
+            "FRENCHADMIN_EMBED_PROVIDER=vertex is active on serve: search query text is sent to Google Cloud Vertex AI for query embedding"
+        );
+    }
     tracing::info!(
         %addr,
         backend,
@@ -520,23 +528,28 @@ async fn auth_me(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PublicIngestDecisionPayload {
     task: frenchadmin_decider::DecisionTask,
-    state_text: String,
-    public_corpus_only: bool,
+    /// Public corpus containing the already-ingested document (caller-supplied
+    /// free text is forbidden so client facts/queries cannot cross the seal).
+    corpus: Corpus,
+    /// Canonical `source_id` of an ingested public document (`LEGIARTI*`, `CETATEXT*`, BOFiP id).
+    source_id: String,
+    #[serde(default)]
+    unit_ordinal: Option<u32>,
     allow_hosted_public_ingest: bool,
     kind: frenchadmin_decider::DecisionKind,
     prompt: String,
     #[serde(default)]
     candidates: Vec<frenchadmin_decider::DecisionCandidate>,
     #[serde(default)]
-    source_date: Option<String>,
-    #[serde(default)]
     corpus_snapshot: Option<String>,
 }
 
 async fn decision_public_ingest(
     State(state): State<AppState>,
+    axum::Extension(identity): axum::Extension<AuthIdentity>,
     Json(payload): Json<PublicIngestDecisionPayload>,
 ) -> Result<Json<Value>, ApiError> {
     let Some(decider) = state.decider.clone() else {
@@ -546,14 +559,78 @@ async fn decision_public_ingest(
             "hosted Google Decision API is not enabled (set FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2)",
         ));
     };
+    if !payload.allow_hosted_public_ingest {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "PRIVACY_POLICY_REJECTED",
+            "allow_hosted_public_ingest must be true for hosted public-ingest decisions",
+        ));
+    }
+    let Some(doc_view) = state
+        .store
+        .get_document(payload.corpus, payload.source_id.clone())
+        .await?
+    else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "PUBLIC_DOCUMENT_NOT_FOUND",
+            format!(
+                "no ingested public document found for {}/{}",
+                payload.corpus.as_str(),
+                payload.source_id
+            ),
+        ));
+    };
+    let selected_unit = match payload.unit_ordinal {
+        Some(ord) => doc_view
+            .units
+            .iter()
+            .find(|u| u.unit.ordinal == ord)
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "TEXT_UNIT_NOT_FOUND",
+                    format!("text unit ordinal {ord} not found"),
+                )
+            })?,
+        None => doc_view.units.first().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "PUBLIC_DOCUMENT_EMPTY",
+                "ingested document has no text units",
+            )
+        })?,
+    };
+    let state_text = selected_unit.unit.display_text.clone();
+    if state_text.trim().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "PUBLIC_DOCUMENT_EMPTY",
+            "selected text unit is empty",
+        ));
+    }
+    let source_date = doc_view
+        .versions
+        .first()
+        .and_then(|v| v.publication_date.or(v.valid_from))
+        .map(|d| d.to_string());
+    let artifact_id = doc_view
+        .versions
+        .first()
+        .map(|v| v.source_artifact_id.0.clone())
+        .unwrap_or_default();
+    let unit_id = selected_unit.unit.unit_id.to_string();
+    let input_digest = selected_unit.unit.content_digest.to_hex();
+
     let decision_id = format!("dec-{}", Uuid::new_v4());
     let req = frenchadmin_decider::DecisionRequest {
         decision_id: decision_id.clone(),
         state: frenchadmin_decider::DecisionState {
-            text: payload.state_text,
+            text: state_text,
             corpus_snapshot: payload.corpus_snapshot,
-            source_date: payload.source_date,
-            public_corpus_only: payload.public_corpus_only,
+            source_date,
+            // Provenance-verified: loaded directly from immutable ingested public corpus.
+            public_corpus_only: true,
         },
         question: frenchadmin_decider::DecisionQuestion {
             kind: payload.kind,
@@ -564,7 +641,7 @@ async fn decision_public_ingest(
         model_policy: frenchadmin_decider::ModelPolicy {
             policy_version: "v1".to_owned(),
             backend_digest: decider.backend_id().to_owned(),
-            timeout_ms: 5000,
+            timeout_ms: 15_000,
             allow_hosted_public_ingest: payload.allow_hosted_public_ingest,
         },
     };
@@ -597,8 +674,6 @@ async fn decision_public_ingest(
     };
     let result = frenchadmin_decider::validate_wire_response(&wire_req, wire_res)
         .map_err(|e| ApiError::bad_request("INVALID_DECIDER_RESPONSE", e.to_string()))?;
-    let input_digest =
-        frenchadmin_domain::Sha256Digest::of_bytes(sealed.inner().state.text.as_bytes()).to_hex();
     let candidate_digest = frenchadmin_domain::Sha256Digest::of_bytes(
         serde_json::to_string(&sealed.inner().candidates)
             .unwrap_or_default()
@@ -611,7 +686,7 @@ async fn decision_public_ingest(
         backend_id: decider.backend_id().to_owned(),
         backend_version: "v1".to_owned(),
         protocol_version: decider.protocol_revision().to_owned(),
-        input_digest,
+        input_digest: input_digest.clone(),
         candidate_digest,
         result_json: serde_json::to_value(&result).unwrap_or(Value::Null),
         outcome: "evaluated".to_owned(),
@@ -624,8 +699,30 @@ async fn decision_public_ingest(
         cache_scope: frenchadmin_decider::CacheScope::PublicIngest,
     };
     state.store.put_decision_record(record.clone()).await?;
+    let actor = identity.email.as_deref().unwrap_or(identity.method);
+    state
+        .store
+        .append_audit_event(
+            actor,
+            "decision.public_ingest",
+            json!({
+                "decision_id": decision_id,
+                "corpus": payload.corpus.as_str(),
+                "source_id": payload.source_id,
+                "unit_id": unit_id,
+                "artifact_id": artifact_id,
+            }),
+            None,
+            Some(&input_digest),
+        )
+        .await?;
     Ok(Json(json!({
         "decision_id": decision_id,
+        "corpus": payload.corpus.as_str(),
+        "source_id": payload.source_id,
+        "unit_id": unit_id,
+        "artifact_id": artifact_id,
+        "input_digest": input_digest,
         "backend": decider.backend_id(),
         "protocol_version": decider.protocol_revision(),
         "duration_ms": record.duration_ms,

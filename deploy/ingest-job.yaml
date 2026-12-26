@@ -69,11 +69,19 @@ spec:
                     local enc_obj
                     enc_obj="${obj//\//%2F}"
                     echo "=== Fetching ${corpus} from gs://${bucket}/${obj} ==="
-                    local tok
-                    tok="$(curl -fsSL -H 'Metadata-Flavor: Google' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' | sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-                    curl -fsSL --proto =https -H "Authorization: Bearer ${tok}" \
+                    local tok hdr
+                    tok="$(curl -fsSL --max-time 5 --max-filesize 65536 -H 'Metadata-Flavor: Google' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' | sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                    if [[ -z "${tok}" ]]; then
+                      echo "error: failed to obtain metadata access token" >&2
+                      return 1
+                    fi
+                    hdr="$(umask 077 && mktemp)"
+                    printf 'Authorization: Bearer %s\n' "${tok}" > "${hdr}"
+                    curl -fsSL --proto =https --proto-redir =https -H @"${hdr}" \
                       "https://storage.googleapis.com/storage/v1/b/${bucket}/o/${enc_obj}?alt=media" \
                       -o "/tmp/downloads/${filename}"
+                    rm -f "${hdr}"
+                    unset tok
                     local sha
                     sha="$(sha256sum "/tmp/downloads/${filename}" | awk '{print $1}')"
                     echo "=== Ingesting ${corpus}: ${filename} (sha256=${sha}) ==="
@@ -111,7 +119,7 @@ spec:
                     IFS=',' read -r -a LEGI_LIST <<< "$LEGI_FILES"
                   elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
                     mapfile -t LEGI_LIST < <(
-                      curl -fsSL --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/LEGI/" \
+                      curl -fsSL --proto =https --proto-redir =https --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/LEGI/" \
                         | grep -oE 'LEGI_[0-9]{8}-[0-9]{6}\.tar\.gz' | sort -u | tail -n "${DISCOVER_COUNT:-2}"
                     )
                   else
@@ -126,7 +134,7 @@ spec:
                     IFS=',' read -r -a JADE_LIST <<< "$JADE_FILES"
                   elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
                     mapfile -t JADE_LIST < <(
-                      curl -fsSL --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/JADE/" \
+                      curl -fsSL --proto =https --proto-redir =https --max-time 30 "https://echanges.dila.gouv.fr/OPENDATA/JADE/" \
                         | grep -oE 'JADE_[0-9]{8}-[0-9]{6}\.tar\.gz' | sort -u | tail -n "${DISCOVER_COUNT:-2}"
                     )
                   else
@@ -142,7 +150,7 @@ spec:
                   elif [[ "${AUTO_DISCOVER:-1}" == "1" ]]; then
                     # Extract latest flux URLs (e.g. https://bofip.impots.gouv.fr/opendata/flux/52) without python3.
                     mapfile -t BOFIP_LIST < <(
-                      curl -fsSL --max-time 30 "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/bofip-impots/records?limit=10" \
+                      curl -fsSL --proto =https --proto-redir =https --max-time 30 "https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/bofip-impots/records?limit=10" \
                         | grep -oE 'https://bofip\.impots\.gouv\.fr/opendata/flux/[0-9]+' \
                         | sort -u -t/ -k6,6n \
                         | tail -n "${DISCOVER_COUNT:-2}" \

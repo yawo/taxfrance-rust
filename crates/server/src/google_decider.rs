@@ -25,8 +25,7 @@ use frenchadmin_decider::{
 use serde_json::{Value, json};
 
 use crate::vertex_embed::{
-    fetch_metadata_token, is_safe_segment, post_json_https, post_json_https_with_header,
-    truncate_chars,
+    fetch_metadata_token, is_safe_segment, post_json_https, post_json_https_with_header_timeout,
 };
 
 pub const DEFAULT_GOOGLE_DECISION_MODEL: &str = "gemini-decision-2";
@@ -38,14 +37,27 @@ const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(300);
 const MAX_RETRIES: u32 = 3;
 const MAX_INPUT_CHARS: usize = 120_000;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct GoogleDecisionConfig {
     pub project: String,
     pub model: String,
     /// When set (via `FRENCHADMIN_GEMINI_API_KEY` or `GEMINI_API_KEY`), routes
     /// through the Gemini Developer Decisions API (`x-goog-api-key`) instead of
-    /// Vertex AI's shared preview endpoint. Never logged.
+    /// Vertex AI's shared preview endpoint. Redacted in `Debug`; never logged.
     pub gemini_api_key: Option<String>,
+}
+
+impl std::fmt::Debug for GoogleDecisionConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoogleDecisionConfig")
+            .field("project", &self.project)
+            .field("model", &self.model)
+            .field(
+                "gemini_api_key",
+                &self.gemini_api_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 impl GoogleDecisionConfig {
@@ -214,17 +226,34 @@ impl HostedJevAdapter for GoogleDecisionAdapter {
             .map_err(|e| DecisionError::Unavailable(format!("serialize decision payload: {e}")))?;
         let url = self.config.decisions_url();
 
+        let timeout_secs = (inner.model_policy.timeout_ms.clamp(1_000, 60_000)).div_ceil(1_000);
         let mut force_refresh = false;
         let mut backoff_ms = 300u64;
         for attempt in 0..=MAX_RETRIES {
             let (status, resp_body) = if let Some(api_key) = self.config.gemini_api_key.as_deref() {
-                post_json_https_with_header(&url, "x-goog-api-key", api_key, &body_bytes)
-                    .map_err(|e| DecisionError::Unavailable(e.to_string()))?
+                post_json_https_with_header_timeout(
+                    &url,
+                    "x-goog-api-key",
+                    api_key,
+                    &body_bytes,
+                    timeout_secs,
+                )
+                .map_err(|e| DecisionError::Unavailable(e.to_string()))?
             } else {
                 let token = self.access_token(force_refresh)?;
                 force_refresh = false;
-                post_json_https(&url, &token, &body_bytes)
-                    .map_err(|e| DecisionError::Unavailable(e.to_string()))?
+                if timeout_secs == 60 {
+                    post_json_https(&url, &token, &body_bytes)
+                } else {
+                    post_json_https_with_header_timeout(
+                        &url,
+                        "Authorization",
+                        &format!("Bearer {token}"),
+                        &body_bytes,
+                        timeout_secs,
+                    )
+                }
+                .map_err(|e| DecisionError::Unavailable(e.to_string()))?
             };
             match status {
                 200..=299 => {
@@ -300,9 +329,14 @@ pub(crate) fn build_decisions_payload(
             })
         }
     };
+    if req.state_text.chars().count() > MAX_INPUT_CHARS {
+        return Err(DecisionError::Unavailable(format!(
+            "state text exceeds maximum length of {MAX_INPUT_CHARS} characters"
+        )));
+    }
     Ok(json!({
         "model": model,
-        "input": truncate_chars(&req.state_text, MAX_INPUT_CHARS),
+        "input": req.state_text,
         "questions": {
             "q": q_obj
         }
@@ -343,8 +377,15 @@ pub(crate) fn parse_decisions_response(
                         "choice answer missing probabilities".to_owned(),
                     )
                 })?;
+            let allowed_ids: std::collections::BTreeSet<&str> =
+                req.candidates.iter().map(|c| c.id.as_str()).collect();
             let mut probabilities = Vec::with_capacity(probs_obj.len());
             for (k, v) in probs_obj {
+                if !allowed_ids.contains(k.as_str()) {
+                    return Err(DecisionError::MalformedResponse(format!(
+                        "choice probability key {k:?} is not in declared candidates"
+                    )));
+                }
                 let p = v.as_f64().ok_or_else(|| {
                     DecisionError::MalformedResponse(format!(
                         "choice probability for {k:?} is not numeric"
@@ -384,8 +425,15 @@ pub(crate) fn parse_decisions_response(
                     label: c.label.clone(),
                 })
                 .collect();
+            let allowed_ids: std::collections::BTreeSet<&str> =
+                req.candidates.iter().map(|c| c.id.as_str()).collect();
             let mut probabilities = Vec::with_capacity(probs_obj.len());
             for (k, v) in probs_obj {
+                if !allowed_ids.contains(k.as_str()) {
+                    return Err(DecisionError::MalformedResponse(format!(
+                        "score probability key {k:?} is not in declared candidates"
+                    )));
+                }
                 let p = v.as_f64().ok_or_else(|| {
                     DecisionError::MalformedResponse(format!(
                         "score probability for {k:?} is not numeric"
@@ -517,5 +565,31 @@ mod tests {
             },
         };
         assert!(PublicIngestDecisionRequest::try_new(req).is_err());
+    }
+
+    #[test]
+    fn redacts_api_key_in_debug_and_rejects_unknown_candidate_and_oversize_input() {
+        let secret = "TEST_FAKE_API_KEY_DO_NOT_LEAK_12345";
+        let cfg = GoogleDecisionConfig::new("crmhotep-482020", "gemini-decision-2")
+            .unwrap()
+            .with_api_key(secret);
+        let rendered = format!("{cfg:?}");
+        assert!(!rendered.contains(secret));
+        assert!(rendered.contains("[REDACTED]"));
+
+        let choice_req = sample_req(
+            DecisionKind::Choice,
+            vec![DecisionCandidate {
+                id: "legislation".to_owned(),
+                label: "Statute".to_owned(),
+                metadata: Value::Null,
+            }],
+        );
+        let bad_resp = br#"{"answers":{"q":{"choice":"legislation","probabilities":{"bogus":1.0},"type":"choice"}}}"#;
+        assert!(parse_decisions_response(bad_resp, &choice_req).is_err());
+
+        let mut big_req = sample_req(DecisionKind::Noul, vec![]);
+        big_req.state_text = "a".repeat(MAX_INPUT_CHARS + 1);
+        assert!(build_decisions_payload("gemini-decision-2", &big_req).is_err());
     }
 }

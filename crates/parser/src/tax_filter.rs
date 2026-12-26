@@ -35,30 +35,57 @@ pub fn is_tax_legi_archive_path(path: &str) -> bool {
     if TAX_LEGITEXT_IDS.iter().any(|id| path.contains(id)) {
         return true;
     }
-    if path.contains("/LEGITEXT") || path.contains("/JORFTEXT") {
+    if path.contains("/LEGITEXT")
+        || path.starts_with("LEGITEXT")
+        || path.contains("/JORFTEXT")
+        || path.starts_with("JORFTEXT")
+    {
         return false;
     }
     true
 }
 
 /// Returns `true` when a JADE XML decision carries an `<SCT ...>19-` tag
-/// (official Conseil d'État *Contributions et taxes* taxonomy).
+/// (official Conseil d'État *Contributions et taxes* taxonomy) in its header/
+/// metadata section (before `<BLOC_TEXTUEL`), ignoring XML comments and CDATA.
 pub fn is_tax_jade_xml(xml: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(xml) else {
-        // Fallback byte search for ISO-8859-1 / mixed-encoding JADE members.
-        return contains_sct_19_bytes(xml);
-    };
-    contains_sct_19_bytes(text.as_bytes())
+    let meta = slice_before_tag(xml, b"<BLOC_TEXTUEL");
+    contains_sct_19_bytes(meta)
+}
+
+fn slice_before_tag<'a>(bytes: &'a [u8], tag: &[u8]) -> &'a [u8] {
+    match bytes.windows(tag.len()).position(|w| w == tag) {
+        Some(idx) => &bytes[..idx],
+        None => bytes,
+    }
 }
 
 fn contains_sct_19_bytes(bytes: &[u8]) -> bool {
-    let needle = b"<SCT";
     let mut pos = 0usize;
-    while pos + needle.len() < bytes.len() {
-        let Some(rel) = bytes[pos..].windows(needle.len()).position(|w| w == needle) else {
+    while pos < bytes.len() {
+        let Some(rel) = bytes[pos..].iter().position(|&b| b == b'<') else {
             return false;
         };
-        let after_tag = pos + rel + needle.len();
+        let lt = pos + rel;
+        if bytes[lt..].starts_with(b"<!--") {
+            let Some(end_rel) = bytes[lt + 4..].windows(3).position(|w| w == b"-->") else {
+                return false;
+            };
+            pos = lt + 4 + end_rel + 3;
+            continue;
+        }
+        if bytes[lt..].starts_with(b"<![CDATA[") {
+            let Some(end_rel) = bytes[lt + 9..].windows(3).position(|w| w == b"]]>") else {
+                return false;
+            };
+            pos = lt + 9 + end_rel + 3;
+            continue;
+        }
+        if !bytes[lt..].starts_with(b"<SCT") {
+            pos = lt + 1;
+            continue;
+        }
+        let after_tag = lt + 4;
         if after_tag >= bytes.len() {
             return false;
         }
@@ -103,6 +130,12 @@ mod tests {
         assert!(!is_tax_legi_archive_path(
             "legi/global/code_et_TNC_en_vigueur/code_en_vigueur/LEGI/TEXT/00/00/06/07/20/LEGITEXT000006072026/article/LEGIARTI1.xml"
         ));
+        assert!(!is_tax_legi_archive_path(
+            "LEGITEXT000006072026/article/LEGIARTI1.xml"
+        ));
+        assert!(!is_tax_legi_archive_path(
+            "JORFTEXT000000546652/article/LEGIARTI1.xml"
+        ));
         assert!(is_tax_legi_archive_path("LEGIARTI000006304057.xml"));
     }
 
@@ -113,9 +146,15 @@ mod tests {
         let non_tax =
             br#"<SOMMAIRE><SCT ID="8A" TYPE="PRINCIPAL">30-02-05 ENSEIGNEMENT.</SCT></SOMMAIRE>"#;
         let mention_only = br#"<BLOC_TEXTUEL><CONTENU>19-04-02-01</CONTENU></BLOC_TEXTUEL>"#;
+        let fake_in_body = br#"<SOMMAIRE><SCT>30-01</SCT></SOMMAIRE><BLOC_TEXTUEL><CONTENU><SCT>19-01</SCT></CONTENU></BLOC_TEXTUEL>"#;
+        let fake_in_comment = br#"<SOMMAIRE><!-- <SCT>19-01</SCT> --><SCT>30-01</SCT></SOMMAIRE>"#;
+        let fake_in_cdata = br#"<SOMMAIRE><![CDATA[<SCT>19-01</SCT>]]><SCT>30-01</SCT></SOMMAIRE>"#;
         assert!(is_tax_jade_xml(tax));
         assert!(is_tax_jade_xml(tax_ws));
         assert!(!is_tax_jade_xml(non_tax));
         assert!(!is_tax_jade_xml(mention_only));
+        assert!(!is_tax_jade_xml(fake_in_body));
+        assert!(!is_tax_jade_xml(fake_in_comment));
+        assert!(!is_tax_jade_xml(fake_in_cdata));
     }
 }

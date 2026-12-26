@@ -76,6 +76,8 @@ pub struct IngestSettings {
     pub parse_limits: ParseLimits,
     pub allow_partial_generation: bool,
     pub require_checksum: bool,
+    #[serde(default)]
+    pub tax_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -578,6 +580,13 @@ impl IngestService {
                 ignored_members += 1;
                 continue;
             }
+            if request.settings.tax_only
+                && request.corpus == Corpus::Legi
+                && !frenchadmin_parser::is_tax_legi_archive_path(&member.logical_path)
+            {
+                ignored_members += 1;
+                continue;
+            }
             if request.corpus == Corpus::Bofip
                 && Path::new(&member.logical_path)
                     .file_name()
@@ -634,6 +643,14 @@ impl IngestService {
                 let failure =
                     self.quarantine_failure(artifact, "MEMBER_CHECKSUM_ERROR", &error.to_string())?;
                 failures.push(failure);
+                continue;
+            }
+
+            if request.settings.tax_only
+                && request.corpus == Corpus::Jade
+                && !frenchadmin_parser::is_tax_jade_xml(&bytes)
+            {
+                ignored_members += 1;
                 continue;
             }
 
@@ -872,7 +889,7 @@ impl IngestService {
                 &request.settings.parse_limits,
             )
         };
-        let parsed = match parsed_result {
+        let mut parsed = match parsed_result {
             Ok(parsed) => parsed,
             Err(error) => {
                 let code = error.code();
@@ -881,6 +898,11 @@ impl IngestService {
                 return Err(IngestError::Parse(error));
             }
         };
+        if request.settings.tax_only && request.corpus == Corpus::Legi {
+            parsed.documents.retain(|d| {
+                frenchadmin_parser::is_tax_legi_parent(d.document.parent_source_id.as_deref())
+            });
+        }
 
         test_crash("parse");
 
@@ -1014,6 +1036,13 @@ impl IngestService {
                 continue;
             }
             if !is_xml(&artifact.source_key) {
+                ignored_members += 1;
+                continue;
+            }
+            if request.settings.tax_only
+                && request.corpus == Corpus::Legi
+                && !frenchadmin_parser::is_tax_legi_archive_path(&artifact.source_key)
+            {
                 ignored_members += 1;
                 continue;
             }

@@ -104,7 +104,7 @@ async fn iap_jwt_enforces_email_allowlist_roles_and_coexists_with_bearer() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 
-    // 2. Unlisted Google account -> 403
+    // 2. Unlisted Google account -> 403 without echoing email in response body
     let stranger = make_iap_jwt(&sk, "kid-1", "intruder@gmail.com");
     let res = app
         .clone()
@@ -118,6 +118,9 @@ async fn iap_jwt_enforces_email_allowlist_roles_and_coexists_with_bearer() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let err_body =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(!err_body.contains("intruder@gmail.com"));
 
     // 3. Reader can access /api/v1/auth/me, blocked from /api/v1/dossiers and /metrics
     let reader_jwt = make_iap_jwt(&sk, "kid-1", "stagiaire@cabinet.fr");
@@ -179,8 +182,43 @@ async fn iap_jwt_enforces_email_allowlist_roles_and_coexists_with_bearer() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
+    // 4b. Reviewer is blocked from POST /api/v1/decisions/public-ingest (Admin required)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/decisions/public-ingest")
+                .header(IAP_HEADER, &rev_jwt)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"corpus":"legi","source_id":"LEGIARTI000006304057"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
     // 5. Admin can access /metrics and /
     let adm_jwt = make_iap_jwt(&sk, "kid-1", "boss@cabinet.fr");
+    // 5b. Admin cannot smuggle caller-supplied free text into public-ingest (deny_unknown_fields)
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/decisions/public-ingest")
+                .header(IAP_HEADER, &adm_jwt)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"task":"triage","state_text":"private client facts","public_corpus_only":true,"allow_hosted_public_ingest":true,"kind":"noul","prompt":"test"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let res = app
         .clone()
         .oneshot(

@@ -11,6 +11,7 @@ pub mod practitioner;
 pub mod schema;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::NaiveDate;
 use frenchadmin_crossref::{RelationEdge, RelationKind, ReviewAction};
@@ -20,7 +21,7 @@ use frenchadmin_parser::ParsedDocument;
 use frenchadmin_retrieval::{EmbeddingSpace, validate_dense_vector};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, NoTls, Row};
 use uuid::Uuid;
@@ -82,6 +83,7 @@ pub struct PgGraphEdge {
 pub struct PgConn {
     database_url: Arc<str>,
     inner: Arc<RwLock<Arc<Client>>>,
+    tx_mutex: Arc<Mutex<()>>,
 }
 
 impl PgConn {
@@ -90,7 +92,13 @@ impl PgConn {
         Ok(Self {
             database_url: Arc::from(database_url),
             inner: Arc::new(RwLock::new(client)),
+            tx_mutex: Arc::new(Mutex::new(())),
         })
+    }
+
+    /// Serialize explicit `BEGIN`/`COMMIT` transaction blocks on the shared connection.
+    pub(crate) async fn lock_tx(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.tx_mutex).lock_owned().await
     }
 
     /// Return a live `Arc<Client>`, reconnecting if the current connection closed.
@@ -201,8 +209,20 @@ impl PgConn {
     }
 }
 
+const PG_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 async fn open_pg_client(database_url: &str) -> Result<Arc<Client>, PgStoreError> {
-    let (client, connection) = tokio_postgres::connect(database_url, NoTls).await?;
+    let (client, connection) = tokio::time::timeout(
+        PG_CONNECT_TIMEOUT,
+        tokio_postgres::connect(database_url, NoTls),
+    )
+    .await
+    .map_err(|_| {
+        PgStoreError::InvalidRecord(format!(
+            "PostgreSQL connect timed out after {}s",
+            PG_CONNECT_TIMEOUT.as_secs()
+        ))
+    })??;
     tokio::spawn(async move {
         if let Err(err) = connection.await {
             tracing::error!(error = %err, "PostgreSQL connection error");
@@ -230,6 +250,7 @@ impl PostgresStore {
                 "database schema_version {current} is newer than supported {PG_SCHEMA_VERSION}"
             )));
         }
+        let _tx_guard = self.client.lock_tx().await;
         let conn = self.client.snapshot().await?;
         conn.batch_execute("BEGIN").await?;
         let res = async {
@@ -255,6 +276,35 @@ impl PostgresStore {
                 Err(err)
             }
         }
+    }
+
+    /// Append an audit event for configuration, review, or ingest mutations.
+    pub async fn append_audit_event(
+        &self,
+        actor: &str,
+        action: &str,
+        object_ids: serde_json::Value,
+        before_digest: Option<&str>,
+        after_digest: Option<&str>,
+    ) -> Result<String, PgStoreError> {
+        let event_id = Uuid::new_v4();
+        let now = chrono::Utc::now();
+        self.client
+            .execute(
+                "INSERT INTO audit_log(event_id, actor, action, object_ids, before_digest, after_digest, created_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                &[
+                    &event_id,
+                    &actor,
+                    &action,
+                    &object_ids,
+                    &before_digest,
+                    &after_digest,
+                    &now,
+                ],
+            )
+            .await?;
+        Ok(event_id.to_string())
     }
 
     pub async fn schema_version(&self) -> Result<Option<i64>, PgStoreError> {

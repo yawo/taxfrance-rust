@@ -72,6 +72,11 @@ spec:
                   key: latest
             - name: RUST_LOG
               value: info
+            # Managed live by ./deploy/enable_iap.sh (do not commit personal emails here):
+            # - FRENCHADMIN_IAP_AUDIENCE: /projects/<PROJECT_NUMBER>/locations/<REGION>/services/frenchadmin-api
+            # - FRENCHADMIN_IAP_ADMINS / FRENCHADMIN_IAP_REVIEWERS / FRENCHADMIN_IAP_READERS
+            # Always deploy routine image updates via `gcloud beta run services update frenchadmin-api --container=frenchadmin --image=...`
+            # to preserve live IAP annotations and allowlist env vars.
           resources:
             limits:
               cpu: "2"

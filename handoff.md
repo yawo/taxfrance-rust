@@ -57,9 +57,10 @@ Direct Cloud Run **IAP Google Auth** (`x-goog-iap-jwt-assertion` ES256 verificat
 - Ensure `deploy/enable_iap.sh` runs cleanly (`gcloud beta iap web add-iam-policy-binding --resource-type=cloud-run ...`); note OAuth consent screen must exist in Cloud Console (**APIs & Services → OAuth consent screen**) if not already configured in `crmhotep-482020`.
 
 ### User-Provided IAP Email Allowlist
-- **admins:** `mcguy2008@gmail.com,yawo.kpotufe@gmail.com,zwajapp@gmail.com,thepastorsun@gmail.com`
-- **reviewers:** `lupourvous.paris@gmail.com`
-- **readers:** `kpotufe.yawo.bcg@gmail.com`
+*(Redacted from version control; managed live via `./deploy/enable_iap.sh` and IAM bindings.)*
+- **admins:** `<admin-email-1>,<admin-email-2>,<admin-email-3>,<admin-email-4>`
+- **reviewers:** `<reviewer-email>`
+- **readers:** `<reader-email>`
 
 ---
 

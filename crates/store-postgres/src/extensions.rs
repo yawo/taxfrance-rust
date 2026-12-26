@@ -686,6 +686,7 @@ impl PostgresStore {
             }
         }
 
+        let _tx_guard = self.client.lock_tx().await;
         let conn = self.client.snapshot().await?;
         conn.batch_execute("BEGIN").await?;
         let res = async {

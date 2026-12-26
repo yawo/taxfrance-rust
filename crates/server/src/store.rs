@@ -563,6 +563,39 @@ impl AppStore {
         }
     }
 
+    pub async fn append_audit_event(
+        &self,
+        actor: &str,
+        action: &str,
+        object_ids: serde_json::Value,
+        before_digest: Option<&str>,
+        after_digest: Option<&str>,
+    ) -> Result<String, AppStoreError> {
+        match self {
+            Self::Sqlite(store) => {
+                let s = store.clone();
+                let actor = actor.to_owned();
+                let action = action.to_owned();
+                let before = before_digest.map(str::to_owned);
+                let after = after_digest.map(str::to_owned);
+                Ok(blocking_sqlite(move || {
+                    let ev = s.append_audit_event(
+                        &actor,
+                        &action,
+                        object_ids,
+                        before.as_deref(),
+                        after.as_deref(),
+                    )?;
+                    Ok(ev.event_id)
+                })
+                .await?)
+            }
+            Self::Postgres(pg) => Ok(pg
+                .append_audit_event(actor, action, object_ids, before_digest, after_digest)
+                .await?),
+        }
+    }
+
     pub async fn get_decision_record(
         &self,
         decision_id: String,

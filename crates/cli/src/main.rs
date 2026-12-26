@@ -350,6 +350,9 @@ struct SyncArgs {
     sha256: Option<String>,
     #[arg(long)]
     allow_partial: bool,
+    /// Keep only official French tax sources (LEGI: 7 tax codes CGI/Annexes I-IV/LPF/CIBS; JADE: `<SCT ...>19-`).
+    #[arg(long)]
+    tax_only: bool,
     #[arg(long)]
     model_dir: Option<PathBuf>,
     #[arg(long, default_value = "bge-m3-onnx-int8-ort2")]
@@ -1019,6 +1022,7 @@ async fn run() -> Result<()> {
                     allow_partial_generation: args.allow_partial
                         || config.ingest.allow_partial_generation,
                     require_checksum: policy.require_checksum && !policy.accept_without_checksum,
+                    tax_only: args.tax_only,
                 },
             };
 
@@ -1878,6 +1882,7 @@ async fn run() -> Result<()> {
                     allow_partial_generation: args.allow_partial
                         || config.ingest.allow_partial_generation,
                     require_checksum: config.ingest.require_checksum,
+                    tax_only: args.tax_only,
                 },
             };
             let ingest_summary = match &store {
@@ -1889,9 +1894,12 @@ async fn run() -> Result<()> {
                         "chunks": r.chunks,
                         "quarantined": r.failures.len(),
                         "run_id": r.run_id,
+                        "tax_only": args.tax_only,
                     })
                 }
-                AppStore::Postgres(pg) => ingest_to_postgres(pg, &request, true, true).await?,
+                AppStore::Postgres(pg) => {
+                    ingest_to_postgres(pg, &request, true, args.tax_only).await?
+                }
             };
             // Step 2: Re-index cross-references.
             let xreport = store
