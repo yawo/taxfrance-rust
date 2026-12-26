@@ -13,6 +13,7 @@ use thiserror::Error;
 pub mod bofip;
 pub mod ext_corpora;
 pub mod jade;
+pub mod tax_filter;
 
 pub use bofip::{BOFIP_NORMALIZER_VERSION, parse_bofip_member};
 pub use chunker::{
@@ -23,6 +24,9 @@ pub use ext_corpora::{ExtCorpus, ExtDocumentRecord, ExtParseError, parse_ext_jso
 pub use jade::{JADE_NORMALIZER_VERSION, parse_jade_member};
 pub use legi::{LEGI_NORMALIZER_VERSION, SourceLink, VersionLink, parse_legi_member};
 pub use limits::ParseLimits;
+pub use tax_filter::{
+    TAX_LEGITEXT_IDS, is_tax_jade_xml, is_tax_legi_archive_path, is_tax_legi_parent,
+};
 
 #[derive(Debug, Error)]
 pub enum ParseError {

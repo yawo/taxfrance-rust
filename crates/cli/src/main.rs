@@ -557,6 +557,9 @@ struct IngestArgs {
     /// Accept an archive that contains quarantined member failures.
     #[arg(long)]
     allow_partial: bool,
+    /// Keep only official French tax sources (LEGI: 7 tax codes CGI/Annexes I-IV/LPF/CIBS; JADE: `<SCT ...>19-`).
+    #[arg(long)]
+    tax_only: bool,
     /// Reclaim a running node after a forced stop.
     #[arg(long)]
     resume: bool,
@@ -1022,20 +1025,22 @@ async fn run() -> Result<()> {
             if is_prod {
                 let pg = connect_pg(&config).await?;
                 pg.ensure_migrated().await?;
-                let summary = ingest_to_postgres(&pg, &request, args.archive.is_some())
-                    .await
-                    .with_context(|| format!("ingesting {} to PostgreSQL", path.display()))?;
+                let summary =
+                    ingest_to_postgres(&pg, &request, args.archive.is_some(), args.tax_only)
+                        .await
+                        .with_context(|| format!("ingesting {} to PostgreSQL", path.display()))?;
                 if args.json {
                     println!("{}", serde_json::to_string_pretty(&summary)?);
                 } else {
                     println!(
-                        "ingested (prod/postgres) {} · docs {} · versions {} · units {} · chunks {} · quarantined {}",
+                        "ingested (prod/postgres) {} · docs {} · versions {} · units {} · chunks {} · quarantined {} · skipped_non_tax {}",
                         summary["source_key"].as_str().unwrap_or(""),
                         summary["documents"],
                         summary["versions"],
                         summary["units"],
                         summary["chunks"],
-                        summary["quarantined"]
+                        summary["quarantined"],
+                        summary["skipped_non_tax"]
                     );
                 }
             } else {
@@ -1886,7 +1891,7 @@ async fn run() -> Result<()> {
                         "run_id": r.run_id,
                     })
                 }
-                AppStore::Postgres(pg) => ingest_to_postgres(pg, &request, true).await?,
+                AppStore::Postgres(pg) => ingest_to_postgres(pg, &request, true, true).await?,
             };
             // Step 2: Re-index cross-references.
             let xreport = store
@@ -2497,6 +2502,7 @@ async fn ingest_to_postgres(
     pg: &PostgresStore,
     request: &IngestRequest,
     is_archive: bool,
+    tax_only: bool,
 ) -> Result<serde_json::Value> {
     let artifact_store = ArtifactStore::new(&request.artifact_dir);
     artifact_store.ensure_layout()?;
@@ -2540,23 +2546,40 @@ async fn ingest_to_postgres(
     let mut units_n = 0i64;
     let mut chunks_n = 0i64;
     let mut quarantined = 0i64;
+    let mut skipped_non_tax = 0i64;
 
     if !is_archive {
-        let parsed = frenchadmin_parser::parse_member(
-            request.corpus,
-            &raw_bytes,
-            &source_key,
-            &source_artifact,
-            retrieved_at,
-            &request.chunk_spec,
-            &request.settings.parse_limits,
-        )?;
-        for doc in &parsed.documents {
-            pg.put_parsed_document(doc).await?;
-            docs_n += 1;
-            vers_n += 1;
-            units_n += doc.units.len() as i64;
-            chunks_n += doc.chunks.len() as i64;
+        if tax_only
+            && request.corpus == Corpus::Jade
+            && !frenchadmin_parser::is_tax_jade_xml(&raw_bytes)
+        {
+            skipped_non_tax += 1;
+        } else {
+            let parsed = frenchadmin_parser::parse_member(
+                request.corpus,
+                &raw_bytes,
+                &source_key,
+                &source_artifact,
+                retrieved_at,
+                &request.chunk_spec,
+                &request.settings.parse_limits,
+            )?;
+            for doc in &parsed.documents {
+                if tax_only
+                    && request.corpus == Corpus::Legi
+                    && !frenchadmin_parser::is_tax_legi_parent(
+                        doc.document.parent_source_id.as_deref(),
+                    )
+                {
+                    skipped_non_tax += 1;
+                    continue;
+                }
+                pg.put_parsed_document(doc).await?;
+                docs_n += 1;
+                vers_n += 1;
+                units_n += doc.units.len() as i64;
+                chunks_n += doc.chunks.len() as i64;
+            }
         }
     } else {
         let format =
@@ -2599,6 +2622,13 @@ async fn ingest_to_postgres(
             if !member.path.to_ascii_lowercase().ends_with(".xml") {
                 continue;
             }
+            if tax_only
+                && request.corpus == Corpus::Legi
+                && !frenchadmin_parser::is_tax_legi_archive_path(&member.logical_path)
+            {
+                skipped_non_tax += 1;
+                continue;
+            }
             let bytes = match std::fs::read(&member.local_path) {
                 Ok(b) => b,
                 Err(e) => {
@@ -2615,6 +2645,13 @@ async fn ingest_to_postgres(
                     continue;
                 }
             };
+            if tax_only
+                && request.corpus == Corpus::Jade
+                && !frenchadmin_parser::is_tax_jade_xml(&bytes)
+            {
+                skipped_non_tax += 1;
+                continue;
+            }
             let member_artifact = make_source_artifact(
                 request.corpus,
                 &member.logical_path,
@@ -2627,7 +2664,6 @@ async fn ingest_to_postgres(
                 &request.license_id,
                 &member.local_path,
             );
-            pg.put_source(&member_artifact).await?;
             match frenchadmin_parser::parse_member(
                 request.corpus,
                 &bytes,
@@ -2638,12 +2674,32 @@ async fn ingest_to_postgres(
                 &request.settings.parse_limits,
             ) {
                 Ok(parsed) => {
-                    for doc in &parsed.documents {
-                        pg.put_parsed_document(doc).await?;
-                        docs_n += 1;
-                        vers_n += 1;
-                        units_n += doc.units.len() as i64;
-                        chunks_n += doc.chunks.len() as i64;
+                    let kept: Vec<_> = parsed
+                        .documents
+                        .iter()
+                        .filter(|doc| {
+                            if tax_only
+                                && request.corpus == Corpus::Legi
+                                && !frenchadmin_parser::is_tax_legi_parent(
+                                    doc.document.parent_source_id.as_deref(),
+                                )
+                            {
+                                skipped_non_tax += 1;
+                                false
+                            } else {
+                                true
+                            }
+                        })
+                        .collect();
+                    if !kept.is_empty() {
+                        pg.put_source(&member_artifact).await?;
+                        for doc in kept {
+                            pg.put_parsed_document(doc).await?;
+                            docs_n += 1;
+                            vers_n += 1;
+                            units_n += doc.units.len() as i64;
+                            chunks_n += doc.chunks.len() as i64;
+                        }
                     }
                 }
                 Err(err) => {
@@ -2783,5 +2839,7 @@ async fn ingest_to_postgres(
         "units": units_n,
         "chunks": chunks_n,
         "quarantined": quarantined,
+        "skipped_non_tax": skipped_non_tax,
+        "tax_only": tax_only,
     }))
 }

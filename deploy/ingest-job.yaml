@@ -42,6 +42,10 @@ spec:
                     local sha
                     sha="$(sha256sum "/tmp/downloads/${filename}" | awk '{print $1}')"
                     echo "=== Ingesting ${corpus}: ${filename} (sha256=${sha}) ==="
+                    local tax_flag=()
+                    if [[ "${corpus}" == "legi" || "${corpus}" == "jade" ]] && [[ "${TAX_ONLY:-1}" == "1" ]]; then
+                      tax_flag=(--tax-only)
+                    fi
                     /usr/local/bin/docker-entrypoint.sh ingest \
                       --corpus "$corpus" \
                       --archive "/tmp/downloads/${filename}" \
@@ -50,6 +54,7 @@ spec:
                       --sha256 "$sha" \
                       --license Etalab-2.0 \
                       --allow-partial \
+                      "${tax_flag[@]}" \
                       --json
                     rm -f "/tmp/downloads/${filename}"
                   }
@@ -142,6 +147,8 @@ spec:
                       key: latest
                 - name: FRENCHADMIN_ALLOW_PARTIAL
                   value: "true"
+                - name: TAX_ONLY
+                  value: "1"
                 - name: AUTO_DISCOVER
                   value: "1"
                 - name: DISCOVER_COUNT
