@@ -78,6 +78,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         UNIQUE (version_pk, unit_kind, ordinal, content_digest)
     )",
     "CREATE INDEX IF NOT EXISTS text_unit_document_order ON text_unit (document_pk, version_pk, ordinal)",
+    "CREATE INDEX IF NOT EXISTS text_unit_version_fk ON text_unit (version_pk) WHERE version_pk IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS chunk (
         chunk_pk uuid PRIMARY KEY,
         unit_pk uuid NOT NULL REFERENCES text_unit(unit_pk) ON DELETE RESTRICT,
@@ -168,6 +169,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         decision_record_id text,
         source_date date
     )",
+    "CREATE INDEX IF NOT EXISTS reference_mention_source_unit_fk ON reference_mention (source_unit_id)",
     "CREATE TABLE IF NOT EXISTS relation_edge (
         edge_id text PRIMARY KEY,
         source_entity_id text NOT NULL,
@@ -185,6 +187,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
     )",
     "CREATE INDEX IF NOT EXISTS relation_out ON relation_edge (source_entity_id, relation_kind, target_entity_id)",
     "CREATE INDEX IF NOT EXISTS relation_in ON relation_edge (target_entity_id, relation_kind, source_entity_id)",
+    "CREATE INDEX IF NOT EXISTS relation_mention_fk ON relation_edge (mention_id) WHERE mention_id IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS review_item (
         item_id text PRIMARY KEY,
         item_kind text NOT NULL CHECK (item_kind IN ('target_resolution','relation_classification')),
@@ -196,6 +199,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         claimed_by text,
         claimed_at timestamptz
     )",
+    "CREATE INDEX IF NOT EXISTS review_item_mention_fk ON review_item (mention_id)",
     "CREATE TABLE IF NOT EXISTS review_event (
         event_id uuid PRIMARY KEY,
         item_id text NOT NULL REFERENCES review_item(item_id) ON DELETE RESTRICT,
@@ -208,6 +212,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         idempotency_key text UNIQUE,
         created_at timestamptz NOT NULL
     )",
+    "CREATE INDEX IF NOT EXISTS review_event_item_fk ON review_event (item_id)",
     "CREATE OR REPLACE FUNCTION deny_review_event_mutation() RETURNS trigger AS $$
     BEGIN
         RAISE EXCEPTION 'review_event is append-only';

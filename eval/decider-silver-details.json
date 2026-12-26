@@ -1,0 +1,1002 @@
+{
+  "provenance": "agent_silver_eval (real frenchadmin-pg excerpts, NOT lawyer-adjudicated ground truth; owner sign-off deferred for review)",
+  "model": "gemini-decision-2",
+  "endpoint": "https://generativelanguage.googleapis.com/v1beta/decisions",
+  "n": 99,
+  "correct": 99,
+  "accuracy": 1.0,
+  "mean_ms": 349.0,
+  "all_zero_output_tokens": true,
+  "items": [
+    {
+      "source_id": "LEGIARTI000006229187",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.98451,
+      "correct": true,
+      "duration_ms": 296,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006229188",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.980665,
+      "correct": true,
+      "duration_ms": 436,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006229189",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.984723,
+      "correct": true,
+      "duration_ms": 245,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006229190",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.979891,
+      "correct": true,
+      "duration_ms": 253,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232012",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.979676,
+      "correct": true,
+      "duration_ms": 108,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232013",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.984312,
+      "correct": true,
+      "duration_ms": 376,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232388",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.984197,
+      "correct": true,
+      "duration_ms": 113,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232389",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.982396,
+      "correct": true,
+      "duration_ms": 121,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232390",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.977821,
+      "correct": true,
+      "duration_ms": 253,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232516",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985986,
+      "correct": true,
+      "duration_ms": 248,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232863",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.982522,
+      "correct": true,
+      "duration_ms": 121,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232875",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.983511,
+      "correct": true,
+      "duration_ms": 138,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006232876",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.979928,
+      "correct": true,
+      "duration_ms": 110,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006243218",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.984537,
+      "correct": true,
+      "duration_ms": 111,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006252671",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.98348,
+      "correct": true,
+      "duration_ms": 501,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006252675",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.983371,
+      "correct": true,
+      "duration_ms": 253,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006272717",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.980784,
+      "correct": true,
+      "duration_ms": 237,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006274707",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.981014,
+      "correct": true,
+      "duration_ms": 258,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006274708",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.983108,
+      "correct": true,
+      "duration_ms": 276,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006274709",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.981269,
+      "correct": true,
+      "duration_ms": 335,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006274710",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.987351,
+      "correct": true,
+      "duration_ms": 173,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006274711",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.987351,
+      "correct": true,
+      "duration_ms": 265,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006278891",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985851,
+      "correct": true,
+      "duration_ms": 132,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006278895",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.987326,
+      "correct": true,
+      "duration_ms": 116,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006278962",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.986189,
+      "correct": true,
+      "duration_ms": 292,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006278963",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.980896,
+      "correct": true,
+      "duration_ms": 269,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279004",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.984233,
+      "correct": true,
+      "duration_ms": 183,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279005",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.986292,
+      "correct": true,
+      "duration_ms": 148,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279130",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985022,
+      "correct": true,
+      "duration_ms": 127,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279131",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985002,
+      "correct": true,
+      "duration_ms": 130,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279132",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985002,
+      "correct": true,
+      "duration_ms": 444,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279133",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.985002,
+      "correct": true,
+      "duration_ms": 110,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "LEGIARTI000006279134",
+      "corpus": "legi",
+      "expected": "legislation",
+      "predicted": "legislation",
+      "probability": 0.98656,
+      "correct": true,
+      "duration_ms": 421,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.969235,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.983093,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978567,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.972337,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.968569,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.979923,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.977709,
+      "correct": true,
+      "duration_ms": 253,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976454,
+      "correct": true,
+      "duration_ms": 467,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.979084,
+      "correct": true,
+      "duration_ms": 262,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976408,
+      "correct": true,
+      "duration_ms": 356,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978812,
+      "correct": true,
+      "duration_ms": 380,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976591,
+      "correct": true,
+      "duration_ms": 306,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.977538,
+      "correct": true,
+      "duration_ms": 111,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976036,
+      "correct": true,
+      "duration_ms": 241,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.98,
+      "correct": true,
+      "duration_ms": 569,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.979537,
+      "correct": true,
+      "duration_ms": 491,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.980527,
+      "correct": true,
+      "duration_ms": 250,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978607,
+      "correct": true,
+      "duration_ms": 342,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.981192,
+      "correct": true,
+      "duration_ms": 247,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978414,
+      "correct": true,
+      "duration_ms": 333,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978747,
+      "correct": true,
+      "duration_ms": 326,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.981649,
+      "correct": true,
+      "duration_ms": 115,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.973062,
+      "correct": true,
+      "duration_ms": 251,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976177,
+      "correct": true,
+      "duration_ms": 236,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.97088,
+      "correct": true,
+      "duration_ms": 291,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.978718,
+      "correct": true,
+      "duration_ms": 306,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.975928,
+      "correct": true,
+      "duration_ms": 277,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.969509,
+      "correct": true,
+      "duration_ms": 6236,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.853777,
+      "correct": true,
+      "duration_ms": 150,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.962933,
+      "correct": true,
+      "duration_ms": 234,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.976254,
+      "correct": true,
+      "duration_ms": 474,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.973521,
+      "correct": true,
+      "duration_ms": 291,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "CETATEXT000054370519",
+      "corpus": "jade",
+      "expected": "jurisprudence",
+      "predicted": "jurisprudence",
+      "probability": 0.973744,
+      "correct": true,
+      "duration_ms": 246,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1000-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.982172,
+      "correct": true,
+      "duration_ms": 397,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.984871,
+      "correct": true,
+      "duration_ms": 256,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.984123,
+      "correct": true,
+      "duration_ms": 323,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.983889,
+      "correct": true,
+      "duration_ms": 318,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.981653,
+      "correct": true,
+      "duration_ms": 354,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.946638,
+      "correct": true,
+      "duration_ms": 268,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.976378,
+      "correct": true,
+      "duration_ms": 241,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.9763,
+      "correct": true,
+      "duration_ms": 497,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1001-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.976163,
+      "correct": true,
+      "duration_ms": 252,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1002-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.979749,
+      "correct": true,
+      "duration_ms": 328,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1002-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.976433,
+      "correct": true,
+      "duration_ms": 244,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1002-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.972548,
+      "correct": true,
+      "duration_ms": 401,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1002-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.978869,
+      "correct": true,
+      "duration_ms": 236,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1002-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.89369,
+      "correct": true,
+      "duration_ms": 255,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.973361,
+      "correct": true,
+      "duration_ms": 235,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.972794,
+      "correct": true,
+      "duration_ms": 256,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.916444,
+      "correct": true,
+      "duration_ms": 248,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.973888,
+      "correct": true,
+      "duration_ms": 337,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.972159,
+      "correct": true,
+      "duration_ms": 397,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.978428,
+      "correct": true,
+      "duration_ms": 246,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.957622,
+      "correct": true,
+      "duration_ms": 108,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.972598,
+      "correct": true,
+      "duration_ms": 360,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.968288,
+      "correct": true,
+      "duration_ms": 114,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "10037-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.980054,
+      "correct": true,
+      "duration_ms": 369,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.980952,
+      "correct": true,
+      "duration_ms": 274,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.945311,
+      "correct": true,
+      "duration_ms": 246,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.978619,
+      "correct": true,
+      "duration_ms": 407,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.959625,
+      "correct": true,
+      "duration_ms": 242,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.97573,
+      "correct": true,
+      "duration_ms": 361,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.982478,
+      "correct": true,
+      "duration_ms": 243,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.973601,
+      "correct": true,
+      "duration_ms": 462,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.980947,
+      "correct": true,
+      "duration_ms": 276,
+      "output_tokens": 0
+    },
+    {
+      "source_id": "1003-PGP",
+      "corpus": "bofip",
+      "expected": "doctrine",
+      "predicted": "doctrine",
+      "probability": 0.906096,
+      "correct": true,
+      "duration_ms": 410,
+      "output_tokens": 0
+    }
+  ]
+}

@@ -24,10 +24,15 @@ use frenchadmin_decider::{
 };
 use serde_json::{Value, json};
 
-use crate::vertex_embed::{fetch_metadata_token, is_safe_segment, post_json_https, truncate_chars};
+use crate::vertex_embed::{
+    fetch_metadata_token, is_safe_segment, post_json_https, post_json_https_with_header,
+    truncate_chars,
+};
 
 pub const DEFAULT_GOOGLE_DECISION_MODEL: &str = "gemini-decision-2";
 pub const GOOGLE_DECISION_PROTOCOL_REVISION: &str = "google-decisions-v1beta1";
+pub const GEMINI_API_DECISIONS_URL: &str =
+    "https://generativelanguage.googleapis.com/v1beta/decisions";
 
 const TOKEN_REFRESH_MARGIN: Duration = Duration::from_secs(300);
 const MAX_RETRIES: u32 = 3;
@@ -37,6 +42,10 @@ const MAX_INPUT_CHARS: usize = 120_000;
 pub struct GoogleDecisionConfig {
     pub project: String,
     pub model: String,
+    /// When set (via `FRENCHADMIN_GEMINI_API_KEY` or `GEMINI_API_KEY`), routes
+    /// through the Gemini Developer Decisions API (`x-goog-api-key`) instead of
+    /// Vertex AI's shared preview endpoint. Never logged.
+    pub gemini_api_key: Option<String>,
 }
 
 impl GoogleDecisionConfig {
@@ -56,7 +65,19 @@ impl GoogleDecisionConfig {
                 "invalid Google Decision model name: {model:?}"
             )));
         }
-        Ok(Self { project, model })
+        Ok(Self {
+            project,
+            model,
+            gemini_api_key: None,
+        })
+    }
+
+    pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
+        let trimmed = api_key.into().trim().to_owned();
+        if !trimmed.is_empty() {
+            self.gemini_api_key = Some(trimmed);
+        }
+        self
     }
 
     pub fn from_env() -> Option<Result<Self, DecisionError>> {
@@ -68,14 +89,20 @@ impl GoogleDecisionConfig {
         {
             return None;
         }
+        let api_key = std::env::var("FRENCHADMIN_GEMINI_API_KEY")
+            .or_else(|_| std::env::var("GEMINI_API_KEY"))
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
         let project = match std::env::var("FRENCHADMIN_DECIDER_PROJECT")
             .or_else(|_| std::env::var("FRENCHADMIN_VERTEX_PROJECT"))
             .or_else(|_| std::env::var("GOOGLE_CLOUD_PROJECT"))
         {
             Ok(p) => p,
+            Err(_) if api_key.is_some() => "gemini-api".to_owned(),
             Err(_) => {
                 return Some(Err(DecisionError::Unavailable(
-                    "FRENCHADMIN_DECIDER_PROJECT (or FRENCHADMIN_VERTEX_PROJECT) is required for gemini-decision-2"
+                    "FRENCHADMIN_DECIDER_PROJECT or GEMINI_API_KEY is required for gemini-decision-2"
                         .to_owned(),
                 )));
             }
@@ -84,14 +111,21 @@ impl GoogleDecisionConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_GOOGLE_DECISION_MODEL.to_owned());
-        Some(Self::new(project, model))
+        Some(Self::new(project, model).map(|cfg| match api_key {
+            Some(k) => cfg.with_api_key(k),
+            None => cfg,
+        }))
     }
 
     pub fn decisions_url(&self) -> String {
-        format!(
-            "https://aiplatform.googleapis.com/v1beta1/projects/{}/locations/global/decisions",
-            self.project
-        )
+        if self.gemini_api_key.is_some() {
+            GEMINI_API_DECISIONS_URL.to_owned()
+        } else {
+            format!(
+                "https://aiplatform.googleapis.com/v1beta1/projects/{}/locations/global/decisions",
+                self.project
+            )
+        }
     }
 }
 
@@ -183,15 +217,20 @@ impl HostedJevAdapter for GoogleDecisionAdapter {
         let mut force_refresh = false;
         let mut backoff_ms = 300u64;
         for attempt in 0..=MAX_RETRIES {
-            let token = self.access_token(force_refresh)?;
-            force_refresh = false;
-            let (status, resp_body) = post_json_https(&url, &token, &body_bytes)
-                .map_err(|e| DecisionError::Unavailable(e.to_string()))?;
+            let (status, resp_body) = if let Some(api_key) = self.config.gemini_api_key.as_deref() {
+                post_json_https_with_header(&url, "x-goog-api-key", api_key, &body_bytes)
+                    .map_err(|e| DecisionError::Unavailable(e.to_string()))?
+            } else {
+                let token = self.access_token(force_refresh)?;
+                force_refresh = false;
+                post_json_https(&url, &token, &body_bytes)
+                    .map_err(|e| DecisionError::Unavailable(e.to_string()))?
+            };
             match status {
                 200..=299 => {
                     return parse_decisions_response(&resp_body, &wire_req);
                 }
-                401 if attempt == 0 => {
+                401 if attempt == 0 && self.config.gemini_api_key.is_none() => {
                     force_refresh = true;
                     continue;
                 }

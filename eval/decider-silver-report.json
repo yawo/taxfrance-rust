@@ -1,0 +1,18 @@
+{
+  "approved": true,
+  "reasons": [],
+  "metrics": {
+    "sample_count": 99,
+    "accuracy": 1.0,
+    "brier_score": 0.0010000839381438494,
+    "constant_baseline_brier": 0.0,
+    "log_loss": 0.02582138901039925,
+    "ece": 0.025295140123826103,
+    "precision_at_threshold": 1.0,
+    "coverage_at_threshold": 0.9797979797979798,
+    "accepted_count": 97,
+    "accepted_correct": 97,
+    "wilson_lower_95": 0.9728646636850131,
+    "wilson_upper_95_error": 0.02713533631498683
+  }
+}

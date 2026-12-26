@@ -16,10 +16,10 @@ spec:
         spec:
           serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
           maxRetries: 0
-          timeoutSeconds: 7200
+          timeoutSeconds: 10800
           containers:
             - name: frenchadmin
-              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:23b7a0b
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b950e1a
               command:
                 - bash
                 - -euo
@@ -58,6 +58,48 @@ spec:
                       --json
                     rm -f "/tmp/downloads/${filename}"
                   }
+
+                  # Optional pre-filtered GCS object ingest (uses Cloud Run metadata ADC token).
+                  ingest_gcs() {
+                    local corpus="$1"
+                    local obj="$2"
+                    local bucket="${GCS_BUCKET:-crmhotep-482020-frenchadmin-data}"
+                    local filename
+                    filename="$(basename "$obj")"
+                    local enc_obj
+                    enc_obj="${obj//\//%2F}"
+                    echo "=== Fetching ${corpus} from gs://${bucket}/${obj} ==="
+                    local tok
+                    tok="$(curl -fsSL -H 'Metadata-Flavor: Google' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' | sed -n 's/.*"access_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                    curl -fsSL --proto =https -H "Authorization: Bearer ${tok}" \
+                      "https://storage.googleapis.com/storage/v1/b/${bucket}/o/${enc_obj}?alt=media" \
+                      -o "/tmp/downloads/${filename}"
+                    local sha
+                    sha="$(sha256sum "/tmp/downloads/${filename}" | awk '{print $1}')"
+                    echo "=== Ingesting ${corpus}: ${filename} (sha256=${sha}) ==="
+                    local tax_flag=()
+                    if [[ "${corpus}" == "legi" || "${corpus}" == "jade" ]] && [[ "${TAX_ONLY:-1}" == "1" ]]; then
+                      tax_flag=(--tax-only)
+                    fi
+                    /usr/local/bin/docker-entrypoint.sh ingest \
+                      --corpus "$corpus" \
+                      --archive "/tmp/downloads/${filename}" \
+                      --source-url "https://storage.googleapis.com/${bucket}/${obj}" \
+                      --source-key "$filename" \
+                      --sha256 "$sha" \
+                      --license Etalab-2.0 \
+                      --allow-partial \
+                      "${tax_flag[@]}" \
+                      --json
+                    rm -f "/tmp/downloads/${filename}"
+                  }
+
+                  if [[ -n "${GCS_LEGI_OBJECT:-}" ]]; then
+                    ingest_gcs legi "$GCS_LEGI_OBJECT"
+                  fi
+                  if [[ -n "${GCS_JADE_OBJECT:-}" ]]; then
+                    ingest_gcs jade "$GCS_JADE_OBJECT"
+                  fi
 
                   # Optional explicit BOFiP stock archive override (e.g. full active doctrine).
                   if [[ -n "${BOFIP_STOCK_URL:-}" ]]; then

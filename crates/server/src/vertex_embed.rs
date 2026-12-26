@@ -391,8 +391,8 @@ pub(crate) fn fetch_metadata_token() -> Result<(String, Duration), VectorError> 
 struct TempHeaderFile(std::path::PathBuf);
 
 impl TempHeaderFile {
-    fn create(bearer_token: &str) -> Result<Self, VectorError> {
-        let path = std::env::temp_dir().join(format!("fa-vtx-hdr-{}.tmp", Uuid::new_v4()));
+    fn create(header_name: &str, header_value: &str) -> Result<Self, VectorError> {
+        let path = std::env::temp_dir().join(format!("fa-hdr-{}.tmp", Uuid::new_v4()));
         #[cfg(unix)]
         let mut file = {
             use std::os::unix::fs::OpenOptionsExt;
@@ -409,7 +409,7 @@ impl TempHeaderFile {
             .create_new(true)
             .open(&path)
             .map_err(|e| VectorError::RuntimeUnavailable(format!("create header file: {e}")))?;
-        writeln!(file, "Authorization: Bearer {bearer_token}")
+        writeln!(file, "{header_name}: {header_value}")
             .and_then(|()| writeln!(file, "Content-Type: application/json"))
             .map_err(|e| {
                 let _ = std::fs::remove_file(&path);
@@ -430,7 +430,21 @@ pub(crate) fn post_json_https(
     bearer_token: &str,
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), VectorError> {
-    let hdr = TempHeaderFile::create(bearer_token)?;
+    post_json_https_with_header(
+        url,
+        "Authorization",
+        &format!("Bearer {bearer_token}"),
+        body,
+    )
+}
+
+pub(crate) fn post_json_https_with_header(
+    url: &str,
+    header_name: &str,
+    header_value: &str,
+    body: &[u8],
+) -> Result<(u16, Vec<u8>), VectorError> {
+    let hdr = TempHeaderFile::create(header_name, header_value)?;
     let hdr_arg = format!("@{}", hdr.0.display());
     let mut child = Command::new("curl")
         .args([

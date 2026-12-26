@@ -416,10 +416,13 @@ impl Extractor<'_> {
                 path: raw_path.to_string_lossy().into_owned(),
                 reason: "path is not valid UTF-8".to_owned(),
             })?;
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() && is_archive_root_dir(raw_path) {
+                continue;
+            }
             let path = normalize_member_path(raw_path, self.limits)?;
             let logical_path = logical_path(prefix, &path);
 
-            let entry_type = entry.header().entry_type();
             if entry_type.is_dir() {
                 self.register_directory_path(&logical_path)?;
                 continue;
@@ -466,6 +469,9 @@ impl Extractor<'_> {
                     path: String::from_utf8_lossy(entry.name_raw()).into_owned(),
                     reason: "path is not valid UTF-8".to_owned(),
                 })?;
+            if entry.is_dir() && is_archive_root_dir(raw_name) {
+                continue;
+            }
             let path = normalize_member_path(raw_name, self.limits)?;
             let logical_path = logical_path(prefix, &path);
             if entry.is_dir() {
@@ -762,6 +768,14 @@ fn map_zip_error(error: zip::result::ZipError) -> ArchiveError {
         }
         other => ArchiveError::InvalidZip(other.to_string()),
     }
+}
+
+fn is_archive_root_dir(raw: &str) -> bool {
+    !raw.is_empty()
+        && !raw.starts_with('/')
+        && !raw.contains('\\')
+        && !raw.contains('\0')
+        && raw.split('/').all(|part| part.is_empty() || part == ".")
 }
 
 /// Normalize an archive member path and reject traversal or ambiguous names.
@@ -1294,6 +1308,8 @@ mod tests {
         // official DILA/BOFiP feeds repeat parents between subtrees) and
         // must be accepted idempotently.
         let bytes = tar_gz(&[
+            ("./", b"", EntryType::Directory),
+            (".", b"", EntryType::Directory),
             ("BOFiP/", b"", EntryType::Directory),
             ("BOFiP/a/", b"", EntryType::Directory),
             ("BOFiP/a/one.xml", b"<one/>", EntryType::Regular),
@@ -1304,6 +1320,14 @@ mod tests {
         let path = write_archive(&dir, "repeated-dirs.tar.gz", &bytes);
         let report = extract_tar_gz(&path, &ArchiveLimits::default(), &store(&dir)).unwrap();
         assert_eq!(report.members.len(), 2);
+
+        // Non-directory root dot entries must still be rejected.
+        let dot_file = tar_gz(&[("./", b"x", EntryType::Regular)]);
+        let dot_path = write_archive(&dir, "dot-file.tar.gz", &dot_file);
+        assert!(matches!(
+            extract_tar_gz(&dot_path, &ArchiveLimits::default(), &store(&dir)).unwrap_err(),
+            ArchiveError::UnsafePath { .. }
+        ));
     }
 
     #[test]
