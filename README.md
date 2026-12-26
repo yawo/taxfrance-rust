@@ -2,7 +2,7 @@
 
 Local-first, provenance-preserving GraphRAG runtime for French tax law across **LEGI** (legislation), **JADE** (administrative jurisprudence), and **BOFiP-Impôts** (tax doctrine), rewritten in Rust (MSRV **1.94.0**, edition **2024**) with dual storage profiles: **SQLite + FTS5** (`dev`) and **PostgreSQL 18 + pgvector** (`prod`).
 
-> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **223 passing tests across 37 suites**, **schema v6**, live PostgreSQL 17/18 + pgvector conformance & backup/restore drill, live BGE-M3 ONNX INT8 & Vertex AI `gemini-embedding-001` embeddings, and **Gemini Decision 2** public-ingest adapter). **Deployed & populated on GCP** (`frenchadmin-api-00006-x9m` / `:23b7a0b`, Cloud Run IAP Google Auth, **10,520** docs / **37,828** chunks & active Vertex AI vectors, **156,637** edges, daily Cloud Scheduler sync, 4 Monitoring alerts). See [GCP.md](GCP.md) and [CUTOVER_PLAN.md](CUTOVER_PLAN.md).
+> **Status:** M0–M6 and cutover steps 1–7 are implemented and verified (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, **228 passing tests across 37 suites**, **schema v6**, green `Rust CI` `52008748332` with live `pgvector:pg17` conformance, live BGE-M3 ONNX INT8 & Vertex AI `gemini-embedding-001` embeddings, and hardened **Gemini Decision 2** DB-provenance public-ingest adapter). **Deployed & populated on GCP** (`frenchadmin-api-00009-mn7` / `:b9b2fbc`, Cloud Run IAP Google Auth, `€30/mo` budget, daily Cloud Scheduler sync, 4 Monitoring alerts; 43k tax LEGI global ingest running). See [GCP.md](GCP.md) and [CUTOVER_PLAN.md](CUTOVER_PLAN.md).
 
 ---
 
@@ -662,11 +662,11 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 |---|---|---|
 | **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
-| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00006-x9m`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`, `--enable-builtin-metrics=false`), `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `/models` mount removed, TCP `startupProbe` on `8080`, `iap-enabled: true` |
+| **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00009-mn7`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`, `--enable-builtin-metrics=false`), `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2` (+ `GEMINI_API_KEY` secret), `/models` mount removed, TCP `startupProbe` on `8080`, `iap-enabled: true` |
 | **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **10,520** docs / **37,828** chunks (**6,377** BOFiP stock, **4,009** LEGI, **134** JADE), **156,637** edges, **203,508** mentions, **925** review items, and **37,828** active Vertex AI `1024`-dim vectors (`integrity: "ok"`, DB `1,091 MB`) |
 | **Automation & Alerts** | `frenchadmin-daily-sync` + 4 alert policies | Cloud Scheduler `30 4 * * *` `Europe/Paris` (`AUTO_DISCOVER=1`, `TAX_ONLY=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`, verified auto-run `klcl2`); Cloud Monitoring email alerts (`5xx`, SQL CPU > 80%, SQL Disk > 80%, sync job failure) + `€30/mo` account budget |
 | **Cloud SQL** | `frenchadmin-pg` (`crmhotep-482020:us-west1:frenchadmin-pg`) | `POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20 GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks |
-| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:23b7a0b` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
+| **Artifact Registry** | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin` | Current tag: `:b9b2fbc` (`:latest`), built from `Dockerfile` (`rust:1.94-trixie` → `debian:trixie-slim`, non-root UID `10001`) |
 | **GCS Bucket** | `gs://crmhotep-482020-frenchadmin-data` | Versioned, uniform access, public access prevention; fallback local ONNX weights at `models/bge-m3-onnx-int8/` (`559.85 MiB`) |
 | **Service Account** | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` | `roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, bucket `roles/storage.objectAdmin` |
 | **Secrets** | Secret Manager (`crmhotep-482020`) | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
@@ -764,7 +764,7 @@ gcloud logging read \
   --project=crmhotep-482020 --limit=40 --order=desc \
   --format='value(timestamp,labels.container_name,textPayload)'
 
-# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00006-x9m)
+# 4. Instant rollback to a previous revision (current active: frenchadmin-api-00009-mn7)
 gcloud run revisions list --service=frenchadmin-api --project=crmhotep-482020 --region=us-west1
 gcloud run services update-traffic frenchadmin-api \
   --to-revisions=<PREV_REVISION>=100 --project=crmhotep-482020 --region=us-west1

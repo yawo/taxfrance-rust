@@ -2,7 +2,7 @@
 
 This document is the deployment plan, architecture spec, and execution runbook for deploying the FrenchAdmin Rust runtime (`crates/cli` → `frenchadmin` binary, schema **v6**, `profile = "prod"`) to **Google Cloud Platform (GCP)**.
 
-> **Status:** **DEPLOYED, POPULATED, SCHEDULED & MONITORED** on `2026-12-25` in project `crmhotep-482020`, region `us-west1` (existing `ohada-pg`, `ohada-api`, and `xfactur` untouched). Live revision **`frenchadmin-api-00006-x9m`** (`:23b7a0b`) runs Cloud Run **IAP Google Auth**, **Vertex AI `gemini-embedding-001`** (`37,828` active vectors), **Gemini Decision 2** (`gemini-decision-2` behind `PublicIngestDecisionRequest`), batched `UNNEST` `crossref-index` (**10,520** docs / **156,637** edges / **203,508** mentions), `PgConn` auto-reconnect, daily Cloud Scheduler sync, and 4 Cloud Monitoring alerts. See [Section 12](#12-live-deployment-record-2026-12-25) for full evidence.
+> **Status:** **DEPLOYED, POPULATED, SCHEDULED & MONITORED** in project `crmhotep-482020`, region `us-west1` (existing `ohada-pg`, `ohada-api`, and `xfactur` untouched). Live revision **`frenchadmin-api-00009-mn7`** (`:b9b2fbc`) runs Cloud Run **IAP Google Auth**, **Vertex AI `gemini-embedding-001`** (with startup privacy `WARN`), hardened **Gemini Decision 2** (`POST /api/v1/decisions/public-ingest` `Role::Admin` + DB-loaded public text + `audit_log` + redacted `GEMINI_API_KEY` secret), batched `UNNEST` `crossref-index`, 5 FK indexes, `PgConn` auto-reconnect with `tx_mutex` + 10s connect timeout, daily Cloud Scheduler sync (`klcl2` verified), and 4 Cloud Monitoring alerts. See [Section 12](#12-live-deployment-record-2026-12-25) for full evidence.
 
 > [!WARNING]
 > **Data-residency note:** Deployed to `us-west1` (Oregon, USA) per user selection. For real French client *dossiers* or *notes cabinet* subject to GDPR, consider migrating the service, Cloud SQL instance, and GCS bucket to an EU region (`europe-west9` Paris or `europe-west1` Belgium).
@@ -375,14 +375,14 @@ If Option B is selected:
 | Resource | Value |
 |---|---|
 | Cloud Run Service | `frenchadmin-api` (`https://frenchadmin-api-349772428000.us-west1.run.app`, alt `https://frenchadmin-api-hsultfyvsq-uw.a.run.app`) |
-| Active Revision | `frenchadmin-api-00006-x9m` (100% traffic, `run.googleapis.com/iap-enabled: 'true'`, `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `/models` mount removed, `--enable-builtin-metrics=false`) |
+| Active Revision | `frenchadmin-api-00009-mn7` (100% traffic, `run.googleapis.com/iap-enabled: 'true'`, `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `GEMINI_API_KEY` secret ref, `/models` mount removed, `--enable-builtin-metrics=false`) |
 | Cloud Run Jobs | `frenchadmin-init` (schema **v6** + `pgvector`), `frenchadmin-ingest` (`frenchadmin-ingest-cr7pc` succeeded — full BOFiP stock + batched `crossref-index` in **`2m37s`** + Vertex AI embed), `frenchadmin-embed` (standalone backfill job) |
 | Cloud Scheduler | `frenchadmin-daily-sync` (`30 4 * * *`, `Europe/Paris`, `ENABLED`, invokes `frenchadmin-ingest:run` as `frenchadmin-run` with `roles/run.invoker`, `AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`) |
 | Cloud Monitoring | Channel `projects/crmhotep-482020/notificationChannels/8630983485558955683` (`thepastorsun@gmail.com`) + 4 alert policies: API `5xx` (`637645651976974968`), Cloud SQL CPU > 80% (`14617466720818679749`), Cloud SQL Disk > 80% (`5330272002710640477`), Sync Job Failure (`5330272002710640194`) |
 | Billing Budget | Existing account-wide budget `cloud run` (`1433553f-a97f-4f61-925f-6ffebecf8db4`, **`€30/mo`**, `50%`/`90%`/`100%` thresholds; `billingbudgets.googleapis.com` enabled) |
 | Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks, **DB size `1,091 MB`**) |
 | Cloud SQL Connection | `crmhotep-482020:us-west1:frenchadmin-pg` (accessed strictly via Auth Proxy v2 sidecar on `127.0.0.1:5432`) |
-| Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:23b7a0b` (`:latest`; prior `:8bcd93e` / `00005-kzc`, `:de01dce` / `00004-xfz`, `:c794f56` / `00002-nf8`) |
+| Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b9b2fbc` (`:latest`; prior `:fd53ee8` / `00008-5tz`, `:b950e1a` / `00007-44f`, `:23b7a0b` / `00006-x9m`, `:8bcd93e` / `00005-kzc`, `:de01dce` / `00004-xfz`, `:c794f56` / `00002-nf8`) |
 | Cloud Build | `c8073cb7-301c-4e8b-af43-e10aa423f7f6` (`global` pool, `E2_HIGHCPU_8`, **3m36s**, `SUCCESS`; prior `d6d6a87a-...`, `3485874d-...`, `452fb322-...`) |
 | Service Account | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` (`roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, bucket `roles/storage.objectAdmin`, job `roles/run.invoker` on `frenchadmin-ingest`) |
 | Cloud Run Invoker | `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` only (`allUsers` removed) |
