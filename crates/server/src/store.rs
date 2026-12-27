@@ -319,14 +319,28 @@ impl AppStore {
         space_id: &str,
         limit: usize,
     ) -> Result<Vec<ChunkToEmbed>, AppStoreError> {
+        self.list_unembedded_chunks_filtered(space_id, limit, &[])
+            .await
+    }
+
+    pub async fn list_unembedded_chunks_filtered(
+        &self,
+        space_id: &str,
+        limit: usize,
+        exclude_corpora: &[Corpus],
+    ) -> Result<Vec<ChunkToEmbed>, AppStoreError> {
         match self {
             Self::Sqlite(store) => {
                 let s = store.clone();
                 let sid = space_id.to_owned();
-                Ok(blocking_sqlite(move || s.list_unembedded_chunks(&sid, limit)).await?)
+                let excl = exclude_corpora.to_vec();
+                Ok(
+                    blocking_sqlite(move || s.list_unembedded_chunks_filtered(&sid, limit, &excl))
+                        .await?,
+                )
             }
             Self::Postgres(pg) => Ok(pg
-                .list_unembedded_chunks(space_id, limit)
+                .list_unembedded_chunks_filtered(space_id, limit, exclude_corpora)
                 .await?
                 .into_iter()
                 .map(|c| ChunkToEmbed {

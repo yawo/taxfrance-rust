@@ -612,23 +612,55 @@ impl PostgresStore {
         space_id: &str,
         limit: usize,
     ) -> Result<Vec<PgChunkToEmbed>, PgStoreError> {
+        self.list_unembedded_chunks_filtered(space_id, limit, &[])
+            .await
+    }
+
+    pub async fn list_unembedded_chunks_filtered(
+        &self,
+        space_id: &str,
+        limit: usize,
+        exclude_corpora: &[Corpus],
+    ) -> Result<Vec<PgChunkToEmbed>, PgStoreError> {
         let cap = limit.clamp(1, 10_000) as i64;
-        let rows = self
-            .client
-            .query(
-                "SELECT c.chunk_pk, c.text, d.title
-                 FROM chunk c
-                 JOIN text_unit u ON u.unit_pk = c.unit_pk
-                 JOIN legal_document d ON d.document_pk = u.document_pk
-                 WHERE NOT EXISTS (
-                     SELECT 1 FROM chunk_vector_bge_m3 cv
-                     WHERE cv.chunk_pk = c.chunk_pk AND cv.space_id = $1
-                 )
-                 ORDER BY c.chunk_pk ASC
-                 LIMIT $2",
-                &[&space_id, &cap],
-            )
-            .await?;
+        let excluded: Vec<String> = exclude_corpora
+            .iter()
+            .map(|c| c.as_str().to_owned())
+            .collect();
+        let rows = if excluded.is_empty() {
+            self.client
+                .query(
+                    "SELECT c.chunk_pk, c.text, d.title
+                     FROM chunk c
+                     JOIN text_unit u ON u.unit_pk = c.unit_pk
+                     JOIN legal_document d ON d.document_pk = u.document_pk
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM chunk_vector_bge_m3 cv
+                         WHERE cv.chunk_pk = c.chunk_pk AND cv.space_id = $1
+                     )
+                     ORDER BY c.chunk_pk ASC
+                     LIMIT $2",
+                    &[&space_id, &cap],
+                )
+                .await?
+        } else {
+            self.client
+                .query(
+                    "SELECT c.chunk_pk, c.text, d.title
+                     FROM chunk c
+                     JOIN text_unit u ON u.unit_pk = c.unit_pk
+                     JOIN legal_document d ON d.document_pk = u.document_pk
+                     WHERE NOT (d.corpus = ANY($3::text[]))
+                       AND NOT EXISTS (
+                         SELECT 1 FROM chunk_vector_bge_m3 cv
+                         WHERE cv.chunk_pk = c.chunk_pk AND cv.space_id = $1
+                     )
+                     ORDER BY c.chunk_pk ASC
+                     LIMIT $2",
+                    &[&space_id, &cap, &excluded],
+                )
+                .await?
+        };
         Ok(rows
             .into_iter()
             .map(|r| PgChunkToEmbed {

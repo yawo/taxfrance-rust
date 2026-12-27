@@ -765,20 +765,40 @@ impl SqliteStore {
         space_id: &str,
         limit: usize,
     ) -> Result<Vec<ChunkToEmbed>, StoreError> {
+        self.list_unembedded_chunks_filtered(space_id, limit, &[])
+    }
+
+    pub fn list_unembedded_chunks_filtered(
+        &self,
+        space_id: &str,
+        limit: usize,
+        exclude_corpora: &[frenchadmin_domain::Corpus],
+    ) -> Result<Vec<ChunkToEmbed>, StoreError> {
         let cap = limit.clamp(1, 10_000) as i64;
+        let corpus_clause = if exclude_corpora.is_empty() {
+            String::new()
+        } else {
+            let list = exclude_corpora
+                .iter()
+                .map(|c| format!("'{}'", c.as_str()))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(" AND d.corpus NOT IN ({list})")
+        };
+        let sql = format!(
+            "SELECT c.chunk_pk, c.text, d.title
+             FROM chunk c
+             JOIN text_unit u ON u.unit_pk = c.unit_pk
+             JOIN legal_document d ON d.document_pk = u.document_pk
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM chunk_vector cv
+                 WHERE cv.chunk_id = c.chunk_pk AND cv.space_id = ?1
+             ){corpus_clause}
+             ORDER BY c.chunk_pk ASC
+             LIMIT ?2"
+        );
         self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT c.chunk_pk, c.text, d.title
-                 FROM chunk c
-                 JOIN text_unit u ON u.unit_pk = c.unit_pk
-                 JOIN legal_document d ON d.document_pk = u.document_pk
-                 WHERE NOT EXISTS (
-                     SELECT 1 FROM chunk_vector cv
-                     WHERE cv.chunk_id = c.chunk_pk AND cv.space_id = ?1
-                 )
-                 ORDER BY c.chunk_pk ASC
-                 LIMIT ?2",
-            )?;
+            let mut stmt = conn.prepare(&sql)?;
             let rows = stmt.query_map(params![space_id, cap], |row| {
                 Ok(ChunkToEmbed {
                     chunk_id: row.get(0)?,

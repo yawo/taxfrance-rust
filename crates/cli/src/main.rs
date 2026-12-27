@@ -415,9 +415,17 @@ struct EmbedArgs {
     /// Optional cap on chunks embedded in this run.
     #[arg(long)]
     max_chunks: Option<usize>,
-    /// Mark the embedding space as `active` once all chunks are embedded.
+    /// Mark the embedding space as `active` once all non-excluded chunks are embedded.
     #[arg(long)]
     activate: bool,
+    /// Optional corpora to exclude from embedding (keep FTS-only, e.g. `--exclude-corpus jade`).
+    #[arg(
+        long,
+        env = "FRENCHADMIN_EMBED_EXCLUDE_CORPORA",
+        value_delimiter = ',',
+        value_parser = parse_corpus
+    )]
+    exclude_corpus: Vec<Corpus>,
     /// Print JSON summary.
     #[arg(long)]
     json: bool,
@@ -1326,7 +1334,9 @@ async fn run() -> Result<()> {
                     break;
                 }
                 let fetch = remaining.map_or(batch_size, |r| r.min(batch_size));
-                let chunks = store.list_unembedded_chunks(&space_id, fetch).await?;
+                let chunks = store
+                    .list_unembedded_chunks_filtered(&space_id, fetch, &args.exclude_corpus)
+                    .await?;
                 if chunks.is_empty() {
                     break;
                 }
@@ -1361,7 +1371,10 @@ async fn run() -> Result<()> {
                 tracing::info!(embedded_total, batch_len, "embedded chunk batch");
             }
 
-            let unembedded_left = store.list_unembedded_chunks(&space_id, 1).await?.len();
+            let unembedded_left = store
+                .list_unembedded_chunks_filtered(&space_id, 1, &args.exclude_corpus)
+                .await?
+                .len();
             let final_state = if args.activate && unembedded_left == 0 {
                 frenchadmin_retrieval::EmbeddingSpaceState::Active
             } else if unembedded_left == 0 {

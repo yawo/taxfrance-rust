@@ -16,7 +16,7 @@ spec:
         spec:
           serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
           maxRetries: 0
-          timeoutSeconds: 10800
+          timeoutSeconds: 21600
           containers:
             - name: frenchadmin
               image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b9b2fbc
@@ -215,6 +215,8 @@ spec:
                   value: gemini-embedding-001
                 - name: FRENCHADMIN_SPACE_ID
                   value: vertex-gemini-embedding-001-1024
+                - name: FRENCHADMIN_EMBED_EXCLUDE_CORPORA
+                  value: jade
                 - name: RUST_LOG
                   value: info
               resources:
