@@ -24,7 +24,7 @@ spec:
       timeoutSeconds: 300
       containers:
         - name: frenchadmin
-          image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b90fc76
+          image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:1a22018
           ports:
             - name: http1
               containerPort: 8080
