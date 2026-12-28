@@ -679,6 +679,11 @@ impl AppStore {
     ) -> Result<CrossrefReportView, AppStoreError> {
         match self {
             Self::Sqlite(store) => {
+                if incremental {
+                    tracing::warn!(
+                        "crossref-index --incremental is only supported on PostgreSQL; running full scan on SQLite"
+                    );
+                }
                 let s = store.clone();
                 let r = blocking_sqlite(move || s.index_cross_references(&policy)).await?;
                 Ok(CrossrefReportView {

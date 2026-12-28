@@ -21,7 +21,7 @@ use frenchadmin_parser::ParsedDocument;
 use frenchadmin_retrieval::{EmbeddingSpace, validate_dense_vector};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, NoTls, Row};
 use uuid::Uuid;
@@ -83,7 +83,7 @@ pub struct PgGraphEdge {
 pub struct PgConn {
     database_url: Arc<str>,
     inner: Arc<RwLock<Arc<Client>>>,
-    tx_mutex: Arc<Mutex<()>>,
+    op_lock: Arc<RwLock<()>>,
 }
 
 impl PgConn {
@@ -92,13 +92,14 @@ impl PgConn {
         Ok(Self {
             database_url: Arc::from(database_url),
             inner: Arc::new(RwLock::new(client)),
-            tx_mutex: Arc::new(Mutex::new(())),
+            op_lock: Arc::new(RwLock::new(())),
         })
     }
 
-    /// Serialize explicit `BEGIN`/`COMMIT` transaction blocks on the shared connection.
-    pub(crate) async fn lock_tx(&self) -> OwnedMutexGuard<()> {
-        Arc::clone(&self.tx_mutex).lock_owned().await
+    /// Serialize explicit `BEGIN`/`COMMIT` transaction blocks exclusively against
+    /// all other queries on the shared connection.
+    pub(crate) async fn lock_tx(&self) -> OwnedRwLockWriteGuard<()> {
+        Arc::clone(&self.op_lock).write_owned().await
     }
 
     /// Return a live `Arc<Client>`, reconnecting if the current connection closed.
@@ -137,6 +138,7 @@ impl PgConn {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, PgStoreError> {
+        let _read_guard = self.op_lock.read().await;
         let client = self.snapshot().await?;
         match client.query(sql, params).await {
             Ok(rows) => Ok(rows),
@@ -153,6 +155,7 @@ impl PgConn {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Row, PgStoreError> {
+        let _read_guard = self.op_lock.read().await;
         let client = self.snapshot().await?;
         match client.query_one(sql, params).await {
             Ok(row) => Ok(row),
@@ -169,6 +172,7 @@ impl PgConn {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Option<Row>, PgStoreError> {
+        let _read_guard = self.op_lock.read().await;
         let client = self.snapshot().await?;
         match client.query_opt(sql, params).await {
             Ok(row) => Ok(row),
@@ -185,6 +189,7 @@ impl PgConn {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, PgStoreError> {
+        let _read_guard = self.op_lock.read().await;
         let client = self.snapshot().await?;
         match client.execute(sql, params).await {
             Ok(n) => Ok(n),
@@ -197,6 +202,7 @@ impl PgConn {
     }
 
     pub async fn batch_execute(&self, sql: &str) -> Result<(), PgStoreError> {
+        let _read_guard = self.op_lock.read().await;
         let client = self.snapshot().await?;
         match client.batch_execute(sql).await {
             Ok(()) => Ok(()),

@@ -261,3 +261,138 @@ async fn iap_jwt_enforces_email_allowlist_roles_and_coexists_with_bearer() {
     assert_eq!(body["method"], "bearer");
     assert_eq!(body["role"], "admin");
 }
+
+struct StubHostedDecider;
+
+impl frenchadmin_decider::HostedJevAdapter for StubHostedDecider {
+    fn backend_id(&self) -> &str {
+        "stub-hosted-decider"
+    }
+
+    fn protocol_revision(&self) -> &str {
+        "v1"
+    }
+
+    fn invoke_public_ingest(
+        &self,
+        _request: &frenchadmin_decider::PublicIngestDecisionRequest,
+    ) -> Result<frenchadmin_decider::JevWireResponse, frenchadmin_decider::DecisionError> {
+        Ok(frenchadmin_decider::JevWireResponse::Noul { p_yes: 0.95 })
+    }
+}
+
+#[tokio::test]
+async fn public_ingest_cache_key_isolates_prompt_and_policy_and_hides_raw_on_abstain() {
+    let dir = tempdir().unwrap();
+    let store = SqliteStore::open(dir.path().join("decider-policy.sqlite3")).unwrap();
+    store.migrate().unwrap();
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/legi/LEGIARTI000020194702.xml");
+    let service = frenchadmin_pipeline::IngestService::new(store.clone());
+    service
+        .ingest_file(&frenchadmin_pipeline::IngestRequest {
+            corpus: frenchadmin_domain::Corpus::Legi,
+            path: fixture,
+            source_url: None,
+            license_id: "Open Licence 2.0".to_owned(),
+            source_key: None,
+            expected_sha256: None,
+            expected_md5: None,
+            source_published_at: None,
+            artifact_dir: dir.path().join("artifacts"),
+            resume: false,
+            chunk_spec: frenchadmin_pipeline::ChunkSpec::default(),
+            settings: frenchadmin_pipeline::IngestSettings::default(),
+        })
+        .unwrap();
+
+    let rbac = RbacTokens {
+        reader: None,
+        reviewer: None,
+        admin: Some(Arc::from("adm-tok")),
+    };
+    let stub: Arc<dyn frenchadmin_decider::HostedJevAdapter> = Arc::new(StubHostedDecider);
+    let app_unapproved = router(
+        AppState::new(store.clone())
+            .with_rbac(rbac.clone())
+            .with_decider(Some(stub.clone())),
+    );
+    let call = |app: axum::Router, prompt: &str| {
+        let body = json!({
+            "corpus": "legi",
+            "source_id": "LEGIARTI000020194702",
+            "task": "domain_route",
+            "kind": "noul",
+            "prompt": prompt,
+            "allow_hosted_public_ingest": true,
+        });
+        async move {
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/decisions/public-ingest")
+                        .header("authorization", "Bearer adm-tok")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                panic!(
+                    "expected JSON response (status {status}), got {:?}: {e}",
+                    String::from_utf8_lossy(&bytes)
+                )
+            });
+            (status, val)
+        }
+    };
+
+    // Default policy (unapproved): abstains and hides raw p_yes in result payload.
+    let (s1, b1) = call(app_unapproved.clone(), "Is this a tax rule?").await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(b1["cached"], false);
+    assert_eq!(b1["outcome"], "abstain");
+    assert_eq!(b1["abstain_reason"], "no_approved_backend");
+    assert_eq!(b1["result"]["kind"], "abstain");
+    assert!(b1["result"].get("p_yes").is_none());
+    let id1 = b1["decision_id"].as_str().unwrap().to_owned();
+    assert_eq!(id1.len(), 68); // "dec-" + full 64-hex SHA-256
+
+    // Identical request hits cache (same decision_id).
+    let (s2, b2) = call(app_unapproved.clone(), "Is this a tax rule?").await;
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(b2["cached"], true);
+    assert_eq!(b2["decision_id"], id1);
+
+    // Different prompt on the same unit does NOT collide in cache.
+    let (s3, b3) = call(app_unapproved, "Does this cite the LPF?").await;
+    assert_eq!(s3, StatusCode::OK);
+    assert_eq!(b3["cached"], false);
+    assert_ne!(b3["decision_id"], id1);
+
+    // Flipping calibration approval + threshold invalidates cache and accepts 0.95 >= 0.80.
+    let app_approved = router(
+        AppState::new(store)
+            .with_rbac(rbac)
+            .with_decider(Some(stub))
+            .with_decider_policy(
+                frenchadmin_decider::PolicyThresholds {
+                    min_probability: 0.80,
+                    min_margin: 0.10,
+                    calibration_approved: true,
+                },
+                Some("cal-test-1".to_owned()),
+            ),
+    );
+    let (s4, b4) = call(app_approved, "Is this a tax rule?").await;
+    assert_eq!(s4, StatusCode::OK);
+    assert_eq!(b4["cached"], false);
+    assert_ne!(b4["decision_id"], id1);
+    assert_eq!(b4["outcome"], "accepted");
+    assert_eq!(b4["calibration_id"], "cal-test-1");
+    assert_eq!(b4["result"]["kind"], "noul");
+}

@@ -775,15 +775,23 @@ impl SqliteStore {
         exclude_corpora: &[frenchadmin_domain::Corpus],
     ) -> Result<Vec<ChunkToEmbed>, StoreError> {
         let cap = limit.clamp(1, 10_000) as i64;
+        let mut sql_params: Vec<rusqlite::types::Value> = vec![
+            rusqlite::types::Value::Text(space_id.to_owned()),
+            rusqlite::types::Value::Integer(cap),
+        ];
         let corpus_clause = if exclude_corpora.is_empty() {
             String::new()
         } else {
-            let list = exclude_corpora
+            let placeholders = exclude_corpora
                 .iter()
-                .map(|c| format!("'{}'", c.as_str()))
+                .enumerate()
+                .map(|(i, c)| {
+                    sql_params.push(rusqlite::types::Value::Text(c.as_str().to_owned()));
+                    format!("?{}", i + 3)
+                })
                 .collect::<Vec<_>>()
                 .join(",");
-            format!(" AND d.corpus NOT IN ({list})")
+            format!(" AND d.corpus NOT IN ({placeholders})")
         };
         let sql = format!(
             "SELECT c.chunk_pk, c.text, d.title
@@ -799,7 +807,7 @@ impl SqliteStore {
         );
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(params![space_id, cap], |row| {
+            let rows = stmt.query_map(rusqlite::params_from_iter(sql_params.iter()), |row| {
                 Ok(ChunkToEmbed {
                     chunk_id: row.get(0)?,
                     text: row.get(1)?,

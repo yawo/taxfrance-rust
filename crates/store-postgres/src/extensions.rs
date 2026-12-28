@@ -1344,24 +1344,9 @@ impl PostgresStore {
         incremental: bool,
     ) -> Result<PgCrossrefIndexReport, PgStoreError> {
         const BATCH_SIZE: usize = 500;
+        const INCREMENTAL_OVERLAP_MINUTES: i64 = 15;
+        const RESOLVER_VERSION: &str = "m3-metadata-v1+prose-v1";
         let mut report = PgCrossrefIndexReport::default();
-        let since: Option<DateTime<Utc>> = if incremental {
-            self.client
-                .query_opt(
-                    "SELECT value FROM schema_meta WHERE key = 'last_crossref_indexed_at'",
-                    &[],
-                )
-                .await?
-                .and_then(|r| {
-                    let s: String = r.get(0);
-                    DateTime::parse_from_rfc3339(&s)
-                        .ok()
-                        .map(|dt| dt.with_timezone(&Utc))
-                })
-        } else {
-            None
-        };
-        let run_started = Utc::now();
         let cat_rows = self
             .client
             .query(
@@ -1397,6 +1382,62 @@ impl PostgresStore {
         }
         report.catalog_entries = entries.len();
         let catalog = ReferenceCatalog::new(entries);
+
+        let run_started = Utc::now();
+        let since: Option<DateTime<Utc>> = if incremental {
+            let last_ts = self
+                .client
+                .query_opt(
+                    "SELECT value FROM schema_meta WHERE key = 'last_crossref_indexed_at'",
+                    &[],
+                )
+                .await?
+                .and_then(|r| {
+                    let s: String = r.get(0);
+                    DateTime::parse_from_rfc3339(&s)
+                        .ok()
+                        .map(|dt| dt.with_timezone(&Utc))
+                });
+            let meta_ok = match self
+                .client
+                .query_opt(
+                    "SELECT value FROM schema_meta WHERE key = 'last_crossref_meta'",
+                    &[],
+                )
+                .await?
+            {
+                Some(r) => {
+                    let raw: String = r.get(0);
+                    serde_json::from_str::<serde_json::Value>(&raw)
+                        .ok()
+                        .is_some_and(|v| {
+                            let rv_ok = v
+                                .get("resolver_version")
+                                .and_then(serde_json::Value::as_str)
+                                == Some(RESOLVER_VERSION);
+                            let prev_cat = v
+                                .get("catalog_entries")
+                                .and_then(serde_json::Value::as_u64)
+                                .unwrap_or(0) as usize;
+                            rv_ok && report.catalog_entries >= prev_cat
+                        })
+                }
+                // Backwards compatibility when `last_crossref_indexed_at` was seeded before meta existed.
+                None => true,
+            };
+            if meta_ok {
+                last_ts.map(|dt| dt - chrono::Duration::minutes(INCREMENTAL_OVERLAP_MINUTES))
+            } else {
+                tracing::info!(
+                    catalog_entries = report.catalog_entries,
+                    resolver_version = RESOLVER_VERSION,
+                    "crossref catalog or resolver changed; falling back to full scan"
+                );
+                None
+            }
+        } else {
+            None
+        };
 
         let ver_rows = if let Some(cutoff) = since {
             self.client
@@ -1477,7 +1518,7 @@ impl PostgresStore {
                     });
                     report.metadata_edges_written += 1;
                     if edge_buf.len() >= BATCH_SIZE {
-                        self.flush_relation_edges(&edge_buf).await?;
+                        self.flush_crossref_batch(&[], &edge_buf, &[]).await?;
                         edge_buf.clear();
                     }
                 }
@@ -1518,14 +1559,14 @@ impl PostgresStore {
                     });
                     report.metadata_edges_written += 1;
                     if edge_buf.len() >= BATCH_SIZE {
-                        self.flush_relation_edges(&edge_buf).await?;
+                        self.flush_crossref_batch(&[], &edge_buf, &[]).await?;
                         edge_buf.clear();
                     }
                 }
             }
         }
         if !edge_buf.is_empty() {
-            self.flush_relation_edges(&edge_buf).await?;
+            self.flush_crossref_batch(&[], &edge_buf, &[]).await?;
             edge_buf.clear();
         }
 
@@ -1536,9 +1577,9 @@ impl PostgresStore {
                             u.display_text, v.publication_date, v.valid_from, v.valid_to, a.sha256
                      FROM text_unit u
                      JOIN legal_document d ON d.document_pk = u.document_pk
-                     JOIN document_version v ON v.version_pk = u.version_pk
-                     JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
-                     WHERE a.retrieved_at >= $1
+                     LEFT JOIN document_version v ON v.version_pk = u.version_pk
+                     LEFT JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
+                     WHERE a.retrieved_at >= $1 OR u.version_pk IS NULL
                      ORDER BY u.unit_pk",
                     &[&cutoff],
                 )
@@ -1699,11 +1740,17 @@ impl PostgresStore {
             self.flush_crossref_batch(&mention_buf, &edge_buf, &review_buf)
                 .await?;
         }
+        let meta_json = serde_json::json!({
+            "indexed_at": run_started.to_rfc3339(),
+            "resolver_version": RESOLVER_VERSION,
+            "catalog_entries": report.catalog_entries,
+        })
+        .to_string();
         self.client
             .execute(
-                "INSERT INTO schema_meta(key, value) VALUES ('last_crossref_indexed_at', $1)
+                "INSERT INTO schema_meta(key, value) VALUES ('last_crossref_indexed_at', $1), ('last_crossref_meta', $2)
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                &[&run_started.to_rfc3339()],
+                &[&run_started.to_rfc3339(), &meta_json],
             )
             .await?;
         Ok(report)
@@ -1735,14 +1782,6 @@ impl PostgresStore {
                 Err(err)
             }
         }
-    }
-
-    async fn flush_relation_edges(&self, edges: &[RelationEdge]) -> Result<(), PgStoreError> {
-        if edges.is_empty() {
-            return Ok(());
-        }
-        let conn = self.client.snapshot().await?;
-        self.flush_relation_edges_on(&conn, edges).await
     }
 
     async fn flush_relation_edges_on(

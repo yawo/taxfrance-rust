@@ -77,14 +77,64 @@ fn contains_sct_19_bytes(bytes: &[u8]) -> bool {
             continue;
         }
         if bytes[lt..].starts_with(b"<BLOC_TEXTUEL") {
-            let close_tag = b"</BLOC_TEXTUEL>";
-            let Some(end_rel) = bytes[lt + 13..]
-                .windows(close_tag.len())
-                .position(|w| w == close_tag)
-            else {
+            let after = lt + b"<BLOC_TEXTUEL".len();
+            if after >= bytes.len() {
+                return false;
+            }
+            let delim = bytes[after];
+            if delim != b' '
+                && delim != b'>'
+                && delim != b'/'
+                && delim != b'\t'
+                && delim != b'\n'
+                && delim != b'\r'
+            {
+                pos = after;
+                continue;
+            }
+            let Some(open_end_rel) = bytes[after..].iter().position(|&b| b == b'>') else {
                 return false;
             };
-            pos = lt + 13 + end_rel + close_tag.len();
+            let open_end = after + open_end_rel;
+            // Self-closing `<BLOC_TEXTUEL .../>` has no body to skip.
+            if open_end > after && bytes[open_end - 1] == b'/' {
+                pos = open_end + 1;
+                continue;
+            }
+            let mut scan = open_end + 1;
+            let close_tag = b"</BLOC_TEXTUEL>";
+            let mut closed = false;
+            while scan < bytes.len() {
+                let Some(next_rel) = bytes[scan..].iter().position(|&b| b == b'<') else {
+                    return false;
+                };
+                let next_lt = scan + next_rel;
+                if bytes[next_lt..].starts_with(b"<!--") {
+                    let Some(end_rel) = bytes[next_lt + 4..].windows(3).position(|w| w == b"-->")
+                    else {
+                        return false;
+                    };
+                    scan = next_lt + 4 + end_rel + 3;
+                    continue;
+                }
+                if bytes[next_lt..].starts_with(b"<![CDATA[") {
+                    let Some(end_rel) = bytes[next_lt + 9..].windows(3).position(|w| w == b"]]>")
+                    else {
+                        return false;
+                    };
+                    scan = next_lt + 9 + end_rel + 3;
+                    continue;
+                }
+                if bytes[next_lt..].starts_with(close_tag) {
+                    pos = next_lt + close_tag.len();
+                    closed = true;
+                    break;
+                }
+                scan = next_lt + 1;
+            }
+            if !closed {
+                return false;
+            }
             continue;
         }
         if !bytes[lt..].starts_with(b"<SCT") {
@@ -156,13 +206,22 @@ mod tests {
         let fake_in_body = br#"<BLOC_TEXTUEL><CONTENU><SCT>19-01</SCT></CONTENU></BLOC_TEXTUEL><SOMMAIRE><SCT>30-01</SCT></SOMMAIRE>"#;
         let fake_in_comment = br#"<SOMMAIRE><!-- <SCT>19-01</SCT> --><SCT>30-01</SCT></SOMMAIRE>"#;
         let fake_in_cdata = br#"<SOMMAIRE><![CDATA[<SCT>19-01</SCT>]]><SCT>30-01</SCT></SOMMAIRE>"#;
+        let self_closing_body =
+            br#"<TEXTE><BLOC_TEXTUEL/><SOMMAIRE><SCT>19-02</SCT></SOMMAIRE></TEXTE>"#;
+        let similar_prefix = br#"<BLOC_TEXTUEL_META><SCT>19-03</SCT></BLOC_TEXTUEL_META>"#;
+        let close_in_comment = br#"<BLOC_TEXTUEL><!-- </BLOC_TEXTUEL> --><CONTENU><SCT>19-04</SCT></CONTENU></BLOC_TEXTUEL><SOMMAIRE><SCT>30-01</SCT></SOMMAIRE>"#;
+        let close_in_cdata = br#"<BLOC_TEXTUEL><![CDATA[</BLOC_TEXTUEL>]]><CONTENU><SCT>19-05</SCT></CONTENU></BLOC_TEXTUEL><SOMMAIRE><SCT>30-01</SCT></SOMMAIRE>"#;
         assert!(is_tax_jade_xml(tax));
         assert!(is_tax_jade_xml(tax_ws));
         assert!(is_tax_jade_xml(dila_order));
+        assert!(is_tax_jade_xml(self_closing_body));
+        assert!(is_tax_jade_xml(similar_prefix));
         assert!(!is_tax_jade_xml(non_tax));
         assert!(!is_tax_jade_xml(mention_only));
         assert!(!is_tax_jade_xml(fake_in_body));
         assert!(!is_tax_jade_xml(fake_in_comment));
         assert!(!is_tax_jade_xml(fake_in_cdata));
+        assert!(!is_tax_jade_xml(close_in_comment));
+        assert!(!is_tax_jade_xml(close_in_cdata));
     }
 }

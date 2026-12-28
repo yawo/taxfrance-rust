@@ -24,6 +24,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         local_path text NOT NULL,
         UNIQUE (corpus, source_key, sha256)
     )",
+    "CREATE INDEX IF NOT EXISTS source_artifact_retrieved_at ON source_artifact (retrieved_at)",
     "CREATE TABLE IF NOT EXISTS legal_document (
         document_pk uuid PRIMARY KEY,
         corpus text NOT NULL CHECK (corpus IN ('legi','bofip','jade')),
@@ -142,6 +143,7 @@ pub const PG_SCHEMA_STATEMENTS: &[&str] = &[
         units bigint NOT NULL DEFAULT 0 CHECK (units >= 0),
         chunks bigint NOT NULL DEFAULT 0 CHECK (chunks >= 0)
     )",
+    "CREATE INDEX IF NOT EXISTS ingest_run_corpus_ts ON ingest_run (corpus, finished_at DESC, started_at DESC)",
     "CREATE TABLE IF NOT EXISTS quarantine_member (
         member_id text PRIMARY KEY,
         artifact_id text NOT NULL,

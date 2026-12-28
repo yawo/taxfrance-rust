@@ -1328,6 +1328,12 @@ async fn run() -> Result<()> {
                         bail!("unknown --embed-provider {other:?}; expected `onnx` or `vertex`")
                     }
                 };
+            if !args.min_recall.is_finite() || !(0.0..=1.0).contains(&args.min_recall) {
+                anyhow::bail!(
+                    "--min-recall must be finite and in [0.0, 1.0], got {}",
+                    args.min_recall
+                );
+            }
             let mut space = embedder.space().clone();
             space.state = frenchadmin_retrieval::EmbeddingSpaceState::Building;
             store.put_embedding_space(&space).await?;
@@ -1397,12 +1403,13 @@ async fn run() -> Result<()> {
                         .cloned()
                         .unwrap_or_default();
                     let mut hits = 0usize;
-                    let total = queries.len();
+                    let mut total = 0usize;
                     for q in &queries {
-                        let qtext = q.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                        let qtext = q.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
                         if qtext.is_empty() {
                             continue;
                         }
+                        total += 1;
                         let expected_corpora: Vec<&str> = q
                             .get("expected_corpora")
                             .and_then(|v| v.as_array())
@@ -1447,11 +1454,13 @@ async fn run() -> Result<()> {
                             hits += 1;
                         }
                     }
-                    let recall = if total == 0 {
-                        1.0
-                    } else {
-                        hits as f64 / total as f64
-                    };
+                    if total == 0 {
+                        anyhow::bail!(
+                            "eval queries file {} contains no non-empty queries",
+                            eval_path.display()
+                        );
+                    }
+                    let recall = hits as f64 / total as f64;
                     eval_gate_recall = Some(recall);
                     recall >= args.min_recall
                 } else {
@@ -1502,6 +1511,15 @@ async fn run() -> Result<()> {
                     total_vectors,
                     total_sparse,
                     elapsed_ms
+                );
+            }
+            if let Some(recall) = eval_gate_recall
+                && recall < args.min_recall
+            {
+                anyhow::bail!(
+                    "embedding activation blocked: eval Recall@10 {:.3} < required --min-recall {:.3}",
+                    recall,
+                    args.min_recall
                 );
             }
         }
