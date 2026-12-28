@@ -16,7 +16,8 @@ use frenchadmin_store_sqlite::extensions::{
     SubmitReviewRequest, VectorSearchHit,
 };
 use frenchadmin_store_sqlite::{
-    CorpusStatus, DatabaseStatus, SearchApplicability, SearchHitRecord, SqliteStore, StoreError,
+    CorpusStatus, DatabaseStatus, IngestRun, SearchApplicability, SearchHitRecord, SqliteStore,
+    StoreError,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -114,7 +115,7 @@ impl AppStore {
                         units: c.units,
                         chunks: c.chunks,
                         artifacts: c.artifacts,
-                        latest_ingest: None,
+                        latest_ingest: c.latest_ingest.map(pg_ingest_run_to_sqlite),
                     })
                     .collect();
                 Ok(DatabaseStatus {
@@ -152,7 +153,7 @@ impl AppStore {
                     units: c.units,
                     chunks: c.chunks,
                     artifacts: c.artifacts,
-                    latest_ingest: None,
+                    latest_ingest: c.latest_ingest.map(pg_ingest_run_to_sqlite),
                 })
                 .collect()),
         }
@@ -668,6 +669,14 @@ impl AppStore {
         &self,
         policy: frenchadmin_crossref::ResolutionPolicy,
     ) -> Result<CrossrefReportView, AppStoreError> {
+        self.index_cross_references_incremental(policy, false).await
+    }
+
+    pub async fn index_cross_references_incremental(
+        &self,
+        policy: frenchadmin_crossref::ResolutionPolicy,
+        incremental: bool,
+    ) -> Result<CrossrefReportView, AppStoreError> {
         match self {
             Self::Sqlite(store) => {
                 let s = store.clone();
@@ -687,7 +696,9 @@ impl AppStore {
                 })
             }
             Self::Postgres(pg) => {
-                let r = pg.index_cross_references(&policy).await?;
+                let r = pg
+                    .index_cross_references_incremental(&policy, incremental)
+                    .await?;
                 Ok(CrossrefReportView {
                     documents_scanned: r.documents_scanned,
                     catalog_entries: r.catalog_entries,
@@ -1305,6 +1316,21 @@ impl AppStore {
                 })
             }
         }
+    }
+}
+
+fn pg_ingest_run_to_sqlite(r: frenchadmin_store_postgres::extensions::PgIngestRun) -> IngestRun {
+    IngestRun {
+        run_id: r.run_id,
+        corpus: r.corpus,
+        started_at: r.started_at,
+        finished_at: r.finished_at,
+        state: r.state,
+        fingerprint: r.fingerprint,
+        documents: r.documents,
+        versions: r.versions,
+        units: r.units,
+        chunks: r.chunks,
     }
 }
 

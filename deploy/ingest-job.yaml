@@ -170,8 +170,12 @@ spec:
                   done
 
                   if [[ "${RUN_CROSSREF:-1}" == "1" ]]; then
-                    echo "=== Running crossref-index ==="
-                    /usr/local/bin/docker-entrypoint.sh crossref-index
+                    echo "=== Running crossref-index (incremental=${CROSSREF_INCREMENTAL:-1}) ==="
+                    crossref_flag=()
+                    if [[ "${CROSSREF_INCREMENTAL:-1}" == "1" ]]; then
+                      crossref_flag=(--incremental)
+                    fi
+                    /usr/local/bin/docker-entrypoint.sh crossref-index "${crossref_flag[@]}"
                   fi
 
                   if [[ "${RUN_EMBED:-0}" == "1" ]]; then
@@ -204,6 +208,8 @@ spec:
                 - name: DISCOVER_COUNT
                   value: "2"
                 - name: RUN_CROSSREF
+                  value: "1"
+                - name: CROSSREF_INCREMENTAL
                   value: "1"
                 - name: RUN_EMBED
                   value: "1"

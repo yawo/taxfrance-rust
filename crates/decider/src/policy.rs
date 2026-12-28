@@ -303,7 +303,7 @@ fn abstain_outcome(reason: AbstainReason, candidates: &[DecisionCandidate]) -> D
     }
 }
 
-fn apply_thresholds(
+pub fn apply_thresholds(
     result: DecisionResult,
     candidates: &[DecisionCandidate],
     thresholds: &PolicyThresholds,

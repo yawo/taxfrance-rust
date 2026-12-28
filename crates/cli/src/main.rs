@@ -93,7 +93,11 @@ enum Command {
         facts_date: Option<String>,
     },
     /// Extract and index official DILA/BOFiP links and prose cross-references into the store.
-    CrossrefIndex,
+    CrossrefIndex {
+        /// Only scan documents ingested since the last recorded `crossref-index` run (PostgreSQL).
+        #[arg(long)]
+        incremental: bool,
+    },
     /// Deterministic seed-manifest subset builder, verifier and diff commands.
     Subset {
         #[command(subcommand)]
@@ -426,6 +430,12 @@ struct EmbedArgs {
         value_parser = parse_corpus
     )]
     exclude_corpus: Vec<Corpus>,
+    /// Optional retrieval smoke-eval JSON file to gate `--activate` (e.g. `eval/retrieval-queries.json`).
+    #[arg(long)]
+    eval_queries: Option<PathBuf>,
+    /// Minimum Recall@10 required by `--eval-queries` before marking space `active`.
+    #[arg(long, default_value_t = 0.80)]
+    min_recall: f64,
     /// Print JSON summary.
     #[arg(long)]
     json: bool,
@@ -1375,7 +1385,82 @@ async fn run() -> Result<()> {
                 .list_unembedded_chunks_filtered(&space_id, 1, &args.exclude_corpus)
                 .await?
                 .len();
-            let final_state = if args.activate && unembedded_left == 0 {
+            let mut eval_gate_recall: Option<f64> = None;
+            let eval_gate_passed = if args.activate && unembedded_left == 0 {
+                if let Some(eval_path) = args.eval_queries.as_deref() {
+                    let raw = std::fs::read_to_string(eval_path)
+                        .with_context(|| format!("reading eval queries {}", eval_path.display()))?;
+                    let spec: serde_json::Value = serde_json::from_str(&raw)?;
+                    let queries = spec
+                        .get("queries")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut hits = 0usize;
+                    let total = queries.len();
+                    for q in &queries {
+                        let qtext = q.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                        if qtext.is_empty() {
+                            continue;
+                        }
+                        let expected_corpora: Vec<&str> = q
+                            .get("expected_corpora")
+                            .and_then(|v| v.as_array())
+                            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                            .unwrap_or_default();
+                        let key_terms: Vec<String> = q
+                            .get("key_terms")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_lowercase()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let qvec = embedder
+                            .embed_query(qtext)
+                            .map_err(|e| anyhow::anyhow!("eval embed_query failed: {e}"))?;
+                        let vec_hits = store
+                            .search_vectors_for_date(space_id.clone(), qvec.dense, 10, None)
+                            .await?;
+                        let mut matched = false;
+                        for vh in vec_hits {
+                            if let Some(rec) = store
+                                .load_search_hit_by_chunk_id(vh.chunk_id, None, vh.cosine as f64)
+                                .await?
+                            {
+                                let corpus_ok = expected_corpora.is_empty()
+                                    || expected_corpora.contains(&rec.document.corpus.as_str());
+                                let blob = format!(
+                                    "{} {}",
+                                    rec.document.title.as_deref().unwrap_or(""),
+                                    rec.chunk.text
+                                )
+                                .to_lowercase();
+                                if corpus_ok && key_terms.iter().any(|k| blob.contains(k)) {
+                                    matched = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if matched {
+                            hits += 1;
+                        }
+                    }
+                    let recall = if total == 0 {
+                        1.0
+                    } else {
+                        hits as f64 / total as f64
+                    };
+                    eval_gate_recall = Some(recall);
+                    recall >= args.min_recall
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            let final_state = if args.activate && unembedded_left == 0 && eval_gate_passed {
                 frenchadmin_retrieval::EmbeddingSpaceState::Active
             } else if unembedded_left == 0 {
                 frenchadmin_retrieval::EmbeddingSpaceState::Validated
@@ -1397,6 +1482,8 @@ async fn run() -> Result<()> {
                 "total_vectors": total_vectors,
                 "total_sparse_terms": total_sparse,
                 "unembedded_remaining": unembedded_left > 0,
+                "eval_gate_recall": eval_gate_recall,
+                "eval_gate_passed": eval_gate_recall.map(|r| r >= args.min_recall),
                 "elapsed_ms": elapsed_ms,
                 "model_sha256": space.model_sha256,
                 "tokenizer_sha256": space.tokenizer_sha256,
@@ -2060,10 +2147,12 @@ async fn run() -> Result<()> {
                 .await?;
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
-        Command::CrossrefIndex => {
+        Command::CrossrefIndex { incremental } => {
             let store = open_app_store(&config, &db).await?;
             let policy = frenchadmin_crossref::ResolutionPolicy::default();
-            let report = store.index_cross_references(policy).await?;
+            let report = store
+                .index_cross_references_incremental(policy, incremental)
+                .await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Command::Subset {

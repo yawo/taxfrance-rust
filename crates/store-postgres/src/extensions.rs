@@ -49,6 +49,20 @@ pub struct PgSearchHitFull {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PgIngestRun {
+    pub run_id: String,
+    pub corpus: Corpus,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub state: String,
+    pub fingerprint: Option<String>,
+    pub documents: i64,
+    pub versions: i64,
+    pub units: i64,
+    pub chunks: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PgCorpusStatus {
     pub corpus: Corpus,
     pub documents: i64,
@@ -56,6 +70,7 @@ pub struct PgCorpusStatus {
     pub units: i64,
     pub chunks: i64,
     pub artifacts: i64,
+    pub latest_ingest: Option<PgIngestRun>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -223,6 +238,32 @@ impl PostgresStore {
             let artifacts = self
                 .scalar_count_param("SELECT COUNT(*) FROM source_artifact WHERE corpus = $1", cs)
                 .await?;
+            let latest_ingest: Option<PgIngestRun> = self
+                .client
+                .query_opt(
+                    "SELECT run_id, started_at, finished_at, state, fingerprint,
+                            documents, versions, units, chunks
+                     FROM ingest_run
+                     WHERE corpus = $1
+                     ORDER BY COALESCE(finished_at, started_at) DESC
+                     LIMIT 1",
+                    &[&cs],
+                )
+                .await?
+                .map(|r| PgIngestRun {
+                    run_id: r.get(0),
+                    corpus,
+                    started_at: r.get::<_, DateTime<Utc>>(1).to_rfc3339(),
+                    finished_at: r
+                        .get::<_, Option<DateTime<Utc>>>(2)
+                        .map(|dt| dt.to_rfc3339()),
+                    state: r.get(3),
+                    fingerprint: r.get(4),
+                    documents: r.get(5),
+                    versions: r.get(6),
+                    units: r.get(7),
+                    chunks: r.get(8),
+                });
             out.push(PgCorpusStatus {
                 corpus,
                 documents,
@@ -230,6 +271,7 @@ impl PostgresStore {
                 units,
                 chunks,
                 artifacts,
+                latest_ingest,
             });
         }
         Ok(out)
@@ -1293,8 +1335,33 @@ impl PostgresStore {
         &self,
         policy: &ResolutionPolicy,
     ) -> Result<PgCrossrefIndexReport, PgStoreError> {
+        self.index_cross_references_incremental(policy, false).await
+    }
+
+    pub async fn index_cross_references_incremental(
+        &self,
+        policy: &ResolutionPolicy,
+        incremental: bool,
+    ) -> Result<PgCrossrefIndexReport, PgStoreError> {
         const BATCH_SIZE: usize = 500;
         let mut report = PgCrossrefIndexReport::default();
+        let since: Option<DateTime<Utc>> = if incremental {
+            self.client
+                .query_opt(
+                    "SELECT value FROM schema_meta WHERE key = 'last_crossref_indexed_at'",
+                    &[],
+                )
+                .await?
+                .and_then(|r| {
+                    let s: String = r.get(0);
+                    DateTime::parse_from_rfc3339(&s)
+                        .ok()
+                        .map(|dt| dt.with_timezone(&Utc))
+                })
+        } else {
+            None
+        };
+        let run_started = Utc::now();
         let cat_rows = self
             .client
             .query(
@@ -1331,17 +1398,30 @@ impl PostgresStore {
         report.catalog_entries = entries.len();
         let catalog = ReferenceCatalog::new(entries);
 
-        let ver_rows = self
-            .client
-            .query(
-                "SELECT d.corpus, d.source_id, v.valid_from, v.valid_to, v.raw_metadata, a.sha256
-                 FROM legal_document d
-                 JOIN document_version v ON v.document_pk = d.document_pk
-                 JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
-                 ORDER BY d.corpus, d.source_id",
-                &[],
-            )
-            .await?;
+        let ver_rows = if let Some(cutoff) = since {
+            self.client
+                .query(
+                    "SELECT d.corpus, d.source_id, v.valid_from, v.valid_to, v.raw_metadata, a.sha256
+                     FROM legal_document d
+                     JOIN document_version v ON v.document_pk = d.document_pk
+                     JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
+                     WHERE a.retrieved_at >= $1
+                     ORDER BY d.corpus, d.source_id",
+                    &[&cutoff],
+                )
+                .await?
+        } else {
+            self.client
+                .query(
+                    "SELECT d.corpus, d.source_id, v.valid_from, v.valid_to, v.raw_metadata, a.sha256
+                     FROM legal_document d
+                     JOIN document_version v ON v.document_pk = d.document_pk
+                     JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
+                     ORDER BY d.corpus, d.source_id",
+                    &[],
+                )
+                .await?
+        };
         report.documents_scanned = ver_rows.len();
 
         let mut edge_buf: Vec<RelationEdge> = Vec::with_capacity(BATCH_SIZE);
@@ -1449,19 +1529,34 @@ impl PostgresStore {
             edge_buf.clear();
         }
 
-        let unit_rows = self
-            .client
-            .query(
-                "SELECT u.unit_pk, d.corpus, d.source_id, d.parent_source_id,
-                        u.display_text, v.publication_date, v.valid_from, v.valid_to, a.sha256
-                 FROM text_unit u
-                 JOIN legal_document d ON d.document_pk = u.document_pk
-                 LEFT JOIN document_version v ON v.version_pk = u.version_pk
-                 LEFT JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
-                 ORDER BY u.unit_pk",
-                &[],
-            )
-            .await?;
+        let unit_rows = if let Some(cutoff) = since {
+            self.client
+                .query(
+                    "SELECT u.unit_pk, d.corpus, d.source_id, d.parent_source_id,
+                            u.display_text, v.publication_date, v.valid_from, v.valid_to, a.sha256
+                     FROM text_unit u
+                     JOIN legal_document d ON d.document_pk = u.document_pk
+                     JOIN document_version v ON v.version_pk = u.version_pk
+                     JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
+                     WHERE a.retrieved_at >= $1
+                     ORDER BY u.unit_pk",
+                    &[&cutoff],
+                )
+                .await?
+        } else {
+            self.client
+                .query(
+                    "SELECT u.unit_pk, d.corpus, d.source_id, d.parent_source_id,
+                            u.display_text, v.publication_date, v.valid_from, v.valid_to, a.sha256
+                     FROM text_unit u
+                     JOIN legal_document d ON d.document_pk = u.document_pk
+                     LEFT JOIN document_version v ON v.version_pk = u.version_pk
+                     LEFT JOIN source_artifact a ON a.artifact_id = v.source_artifact_id
+                     ORDER BY u.unit_pk",
+                    &[],
+                )
+                .await?
+        };
 
         let mut mention_buf: Vec<MentionBatchRow> = Vec::with_capacity(BATCH_SIZE);
         let mut review_buf: Vec<ReviewItem> = Vec::with_capacity(BATCH_SIZE);
@@ -1591,29 +1686,70 @@ impl PostgresStore {
                     || edge_buf.len() >= BATCH_SIZE
                     || review_buf.len() >= BATCH_SIZE
                 {
-                    // Flush mentions before dependent edges/review items (FK ordering).
-                    self.flush_mentions(&mention_buf).await?;
+                    // Flush mentions, dependent edges, and review items atomically in one transaction.
+                    self.flush_crossref_batch(&mention_buf, &edge_buf, &review_buf)
+                        .await?;
                     mention_buf.clear();
-                    self.flush_relation_edges(&edge_buf).await?;
                     edge_buf.clear();
-                    self.flush_review_items(&review_buf).await?;
                     review_buf.clear();
                 }
             }
         }
-        if !mention_buf.is_empty() {
-            self.flush_mentions(&mention_buf).await?;
+        if !mention_buf.is_empty() || !edge_buf.is_empty() || !review_buf.is_empty() {
+            self.flush_crossref_batch(&mention_buf, &edge_buf, &review_buf)
+                .await?;
         }
-        if !edge_buf.is_empty() {
-            self.flush_relation_edges(&edge_buf).await?;
-        }
-        if !review_buf.is_empty() {
-            self.flush_review_items(&review_buf).await?;
-        }
+        self.client
+            .execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('last_crossref_indexed_at', $1)
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                &[&run_started.to_rfc3339()],
+            )
+            .await?;
         Ok(report)
     }
 
+    async fn flush_crossref_batch(
+        &self,
+        mentions: &[MentionBatchRow],
+        edges: &[RelationEdge],
+        reviews: &[ReviewItem],
+    ) -> Result<(), PgStoreError> {
+        let _tx_guard = self.client.lock_tx().await;
+        let conn = self.client.snapshot().await?;
+        conn.batch_execute("BEGIN").await?;
+        let res = async {
+            self.flush_mentions_on(&conn, mentions).await?;
+            self.flush_relation_edges_on(&conn, edges).await?;
+            self.flush_review_items_on(&conn, reviews).await?;
+            Ok::<_, PgStoreError>(())
+        }
+        .await;
+        match res {
+            Ok(()) => {
+                conn.batch_execute("COMMIT").await?;
+                Ok(())
+            }
+            Err(err) => {
+                let _ = conn.batch_execute("ROLLBACK").await;
+                Err(err)
+            }
+        }
+    }
+
     async fn flush_relation_edges(&self, edges: &[RelationEdge]) -> Result<(), PgStoreError> {
+        if edges.is_empty() {
+            return Ok(());
+        }
+        let conn = self.client.snapshot().await?;
+        self.flush_relation_edges_on(&conn, edges).await
+    }
+
+    async fn flush_relation_edges_on(
+        &self,
+        conn: &tokio_postgres::Client,
+        edges: &[RelationEdge],
+    ) -> Result<(), PgStoreError> {
         if edges.is_empty() {
             return Ok(());
         }
@@ -1641,9 +1777,8 @@ impl PostgresStore {
             valid_froms.push(e.valid_from);
             valid_tos.push(e.valid_to);
         }
-        self.client
-            .execute(
-                "INSERT INTO relation_edge(
+        conn.execute(
+            "INSERT INTO relation_edge(
                     edge_id, source_entity_id, target_entity_id, relation_kind,
                     mention_id, evidence_kind, source_artifact_digest, resolver_version,
                     reviewed_by, reviewed_at, valid_from, valid_to
@@ -1654,25 +1789,29 @@ impl PostgresStore {
                     $6::text[], $7::text[], $8::text[], $9::text[], $10::date[], $11::date[]
                 ) AS t(eid, src, dst, rk, mid, ev, dig, rv, rb, vf, vt)
                 ON CONFLICT (edge_id) DO NOTHING",
-                &[
-                    &edge_ids,
-                    &sources,
-                    &targets,
-                    &kinds,
-                    &mention_ids,
-                    &evidence_kinds,
-                    &digests,
-                    &versions,
-                    &reviewers,
-                    &valid_froms,
-                    &valid_tos,
-                ],
-            )
-            .await?;
+            &[
+                &edge_ids,
+                &sources,
+                &targets,
+                &kinds,
+                &mention_ids,
+                &evidence_kinds,
+                &digests,
+                &versions,
+                &reviewers,
+                &valid_froms,
+                &valid_tos,
+            ],
+        )
+        .await?;
         Ok(())
     }
 
-    async fn flush_mentions(&self, mentions: &[MentionBatchRow]) -> Result<(), PgStoreError> {
+    async fn flush_mentions_on(
+        &self,
+        conn: &tokio_postgres::Client,
+        mentions: &[MentionBatchRow],
+    ) -> Result<(), PgStoreError> {
         if mentions.is_empty() {
             return Ok(());
         }
@@ -1719,9 +1858,8 @@ impl PostgresStore {
             skinds.push(m.score_kind);
             sdates.push(m.source_date);
         }
-        self.client
-            .execute(
-                "INSERT INTO reference_mention(
+        conn.execute(
+            "INSERT INTO reference_mention(
                     mention_id, source_unit_id, start_byte, end_byte, raw_surface,
                     normalized_surface, expression_json, parse_status, resolver_version,
                     resolution_status, target_document_id, target_version_id,
@@ -1762,7 +1900,11 @@ impl PostgresStore {
         Ok(())
     }
 
-    async fn flush_review_items(&self, items: &[ReviewItem]) -> Result<(), PgStoreError> {
+    async fn flush_review_items_on(
+        &self,
+        conn: &tokio_postgres::Client,
+        items: &[ReviewItem],
+    ) -> Result<(), PgStoreError> {
         if items.is_empty() {
             return Ok(());
         }
@@ -1786,9 +1928,8 @@ impl PostgresStore {
                     .unwrap_or_else(|_| Utc::now()),
             );
         }
-        self.client
-            .execute(
-                "INSERT INTO review_item(
+        conn.execute(
+            "INSERT INTO review_item(
                     item_id, item_kind, mention_id, state, priority, input_digest, created_at
                 )
                 SELECT iid, ik, mid, st, pr, dig, ca
@@ -1797,17 +1938,17 @@ impl PostgresStore {
                     $5::double precision[], $6::text[], $7::timestamptz[]
                 ) AS t(iid, ik, mid, st, pr, dig, ca)
                 ON CONFLICT (item_id) DO NOTHING",
-                &[
-                    &item_ids,
-                    &item_kinds,
-                    &mention_ids,
-                    &states,
-                    &priorities,
-                    &digests,
-                    &created_ats,
-                ],
-            )
-            .await?;
+            &[
+                &item_ids,
+                &item_kinds,
+                &mention_ids,
+                &states,
+                &priorities,
+                &digests,
+                &created_ats,
+            ],
+        )
+        .await?;
         Ok(())
     }
 

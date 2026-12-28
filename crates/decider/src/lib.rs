@@ -26,6 +26,7 @@ pub use metrics::{
 pub use policy::{
     AbstainReason, CacheScope, Decider, DecisionCacheKey, DecisionError, DecisionOutcome,
     DecisionPolicyEngine, DecisionRecord, DecisionTask, PolicyThresholds, RuleOnlyDecider,
+    apply_thresholds,
 };
 pub use protocol::{
     BackendHealth, DecisionCandidate, DecisionKind, DecisionQuestion, DecisionRequest,

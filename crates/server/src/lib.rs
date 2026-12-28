@@ -622,7 +622,40 @@ async fn decision_public_ingest(
     let unit_id = selected_unit.unit.unit_id.to_string();
     let input_digest = selected_unit.unit.content_digest.to_hex();
 
-    let decision_id = format!("dec-{}", Uuid::new_v4());
+    let candidate_ids: Vec<String> = payload.candidates.iter().map(|c| c.id.clone()).collect();
+    let policy_version = "v1";
+    let schema_digest = "public-ingest-v1";
+    let cache_key = frenchadmin_decider::DecisionCacheKey::compute(
+        decider.backend_id(),
+        decider.protocol_revision(),
+        payload.task,
+        &state_text,
+        &candidate_ids,
+        policy_version,
+        schema_digest,
+        source_date.as_deref(),
+        payload.corpus_snapshot.as_deref(),
+    );
+    let decision_id = format!("dec-{}", &cache_key.to_hex()[..32]);
+    if let Some(cached) = state.store.get_decision_record(decision_id.clone()).await? {
+        return Ok(Json(json!({
+            "decision_id": cached.decision_id,
+            "cached": true,
+            "corpus": payload.corpus.as_str(),
+            "source_id": payload.source_id,
+            "unit_id": unit_id,
+            "artifact_id": artifact_id,
+            "input_digest": cached.input_digest,
+            "backend": cached.backend_id,
+            "protocol_version": cached.protocol_version,
+            "outcome": cached.outcome,
+            "abstain_reason": cached.abstain_reason,
+            "threshold": cached.threshold,
+            "duration_ms": 0,
+            "result": cached.result_json,
+        })));
+    }
+
     let req = frenchadmin_decider::DecisionRequest {
         decision_id: decision_id.clone(),
         state: frenchadmin_decider::DecisionState {
@@ -635,11 +668,11 @@ async fn decision_public_ingest(
         question: frenchadmin_decider::DecisionQuestion {
             kind: payload.kind,
             prompt: payload.prompt,
-            schema_digest: "public-ingest-v1".to_owned(),
+            schema_digest: schema_digest.to_owned(),
         },
         candidates: payload.candidates,
         model_policy: frenchadmin_decider::ModelPolicy {
-            policy_version: "v1".to_owned(),
+            policy_version: policy_version.to_owned(),
             backend_digest: decider.backend_id().to_owned(),
             timeout_ms: 15_000,
             allow_hosted_public_ingest: payload.allow_hosted_public_ingest,
@@ -674,6 +707,40 @@ async fn decision_public_ingest(
     };
     let result = frenchadmin_decider::validate_wire_response(&wire_req, wire_res)
         .map_err(|e| ApiError::bad_request("INVALID_DECIDER_RESPONSE", e.to_string()))?;
+    let thresholds = frenchadmin_decider::PolicyThresholds {
+        min_probability: std::env::var("FRENCHADMIN_DECIDER_MIN_PROB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.90),
+        min_margin: std::env::var("FRENCHADMIN_DECIDER_MIN_MARGIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.10),
+        calibration_approved: std::env::var("FRENCHADMIN_DECIDER_CALIBRATION_APPROVED")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+    };
+    let policy_outcome = frenchadmin_decider::apply_thresholds(
+        result.clone(),
+        &sealed.inner().candidates,
+        &thresholds,
+    );
+    let outcome_label = if !thresholds.calibration_approved {
+        "abstain".to_owned()
+    } else if policy_outcome.accepted.is_some() {
+        "accepted".to_owned()
+    } else {
+        "abstain".to_owned()
+    };
+    let abstain_reason = if !thresholds.calibration_approved {
+        Some(
+            frenchadmin_decider::AbstainReason::NoApprovedBackend
+                .as_str()
+                .to_owned(),
+        )
+    } else {
+        policy_outcome.abstain_reason.map(|r| r.as_str().to_owned())
+    };
     let candidate_digest = frenchadmin_domain::Sha256Digest::of_bytes(
         serde_json::to_string(&sealed.inner().candidates)
             .unwrap_or_default()
@@ -689,11 +756,11 @@ async fn decision_public_ingest(
         input_digest: input_digest.clone(),
         candidate_digest,
         result_json: serde_json::to_value(&result).unwrap_or(Value::Null),
-        outcome: "evaluated".to_owned(),
-        abstain_reason: None,
-        threshold: None,
+        outcome: outcome_label.clone(),
+        abstain_reason: abstain_reason.clone(),
+        threshold: Some(thresholds.min_probability),
         calibration_id: None,
-        policy_version: "v1".to_owned(),
+        policy_version: policy_version.to_owned(),
         created_at: chrono::Utc::now().to_rfc3339(),
         duration_ms: started.elapsed().as_millis() as u64,
         cache_scope: frenchadmin_decider::CacheScope::PublicIngest,
@@ -711,6 +778,7 @@ async fn decision_public_ingest(
                 "source_id": payload.source_id,
                 "unit_id": unit_id,
                 "artifact_id": artifact_id,
+                "outcome": outcome_label,
             }),
             None,
             Some(&input_digest),
@@ -718,6 +786,7 @@ async fn decision_public_ingest(
         .await?;
     Ok(Json(json!({
         "decision_id": decision_id,
+        "cached": false,
         "corpus": payload.corpus.as_str(),
         "source_id": payload.source_id,
         "unit_id": unit_id,
@@ -725,6 +794,11 @@ async fn decision_public_ingest(
         "input_digest": input_digest,
         "backend": decider.backend_id(),
         "protocol_version": decider.protocol_revision(),
+        "outcome": outcome_label,
+        "abstain_reason": abstain_reason,
+        "threshold": thresholds.min_probability,
+        "top_probability": policy_outcome.top_probability,
+        "margin": policy_outcome.margin,
         "duration_ms": record.duration_ms,
         "result": result,
     })))
