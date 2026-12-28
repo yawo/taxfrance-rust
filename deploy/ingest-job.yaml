@@ -19,7 +19,7 @@ spec:
           timeoutSeconds: 21600
           containers:
             - name: frenchadmin
-              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:e8f0624
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b90fc76
               command:
                 - bash
                 - -euo
