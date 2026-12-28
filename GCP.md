@@ -380,7 +380,7 @@ If Option B is selected:
 | Cloud Scheduler | `frenchadmin-daily-sync` (`30 4 * * *`, `Europe/Paris`, `ENABLED`, invokes `frenchadmin-ingest:run` as `frenchadmin-run` with `roles/run.invoker`, `AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`) |
 | Cloud Monitoring | Channel `projects/crmhotep-482020/notificationChannels/8630983485558955683` (`thepastorsun@gmail.com`) + 4 alert policies: API `5xx` (`637645651976974968`), Cloud SQL CPU > 80% (`14617466720818679749`), Cloud SQL Disk > 80% (`5330272002710640477`), Sync Job Failure (`5330272002710640194`) |
 | Billing Budget | Existing account-wide budget `cloud run` (`1433553f-a97f-4f61-925f-6ffebecf8db4`, **`€30/mo`**, `50%`/`90%`/`100%` thresholds; `billingbudgets.googleapis.com` enabled) |
-| Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks, **DB size `2,994 MB`**) |
+| Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks, **DB size `6,465 MB`**) |
 | Cloud SQL Connection | `crmhotep-482020:us-west1:frenchadmin-pg` (accessed strictly via Auth Proxy v2 sidecar on `127.0.0.1:5432`) |
 | Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:b9b2fbc` (`:latest`; prior `:fd53ee8` / `00008-5tz`, `:b950e1a` / `00007-44f`, `:23b7a0b` / `00006-x9m`, `:8bcd93e` / `00005-kzc`, `:de01dce` / `00004-xfz`, `:c794f56` / `00002-nf8`) |
 | Cloud Build | `c8073cb7-301c-4e8b-af43-e10aa423f7f6` (`global` pool, `E2_HIGHCPU_8`, **3m36s**, `SUCCESS`; prior `d6d6a87a-...`, `3485874d-...`, `452fb322-...`) |
@@ -388,9 +388,9 @@ If Option B is selected:
 | Cloud Run Invoker | `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` only (`allUsers` removed) |
 | IAP Audience | `/projects/349772428000/locations/us-west1/services/frenchadmin-api` (`roles/iap.httpsResourceAccessor` bound to the 6 allowlisted Google accounts) |
 | GCS Bucket | `gs://crmhotep-482020-frenchadmin-data` (versioned, uniform access, public access prevention; fallback local ONNX weights retained at `models/bge-m3-onnx-int8/`) |
-| Active Embedding Space | `vertex-gemini-embedding-001-1024` (`vertex-ai` `gemini-embedding-001`, `1024`-dim L2-normalized, **`95,974` vectors**, `state: "active"`; stale partial `bge-m3-onnx-int8-ort2` rows deleted) |
+| Active Embedding Space | `vertex-gemini-embedding-001-1024` (`vertex-ai` `gemini-embedding-001`, `1024`-dim L2-normalized, **`95,981` vectors**, `state: "active"`; `FRENCHADMIN_EMBED_EXCLUDE_CORPORA=jade` keeps JADE FTS-only; stale partial `bge-m3-onnx-int8-ort2` rows deleted) |
 | Hosted Public-Ingest Decider | `gemini-decision-2` (Vertex AI IAM default; live uses Secret Manager `GEMINI_API_KEY` on `generativelanguage.googleapis.com/v1beta/decisions` to avoid Vertex Preview `429`s, `Debug`-redacted, `Role::Admin` + DB-provenance `audit_log` seal at `POST /api/v1/decisions/public-ingest`) |
-| Populated Corpus | **49,522** docs (**43,011** tax LEGI across all 7 tax codes, **6,377** BOFiP stock, **134** JADE), **49,673** versions, **49,622** units, **95,974** chunks & FTS rows, **806,927** edges, **444,641** mentions (**187,286** resolved = **42.1%**), **71,305** review items, `integrity: "ok"`, `fingerprint: ed06952cba6cdec66cd3ad54dc60ac03f71f0d30710e7abb298ef8be4c71b8c4` |
+| Populated Corpus | **110,399** docs (**43,011** tax LEGI across all 7 tax codes, **6,377** BOFiP stock, **61,011** tax JADE FTS-only), **110,557** versions, **120,614** units, **397,258** chunks & FTS rows, **1,239,202** edges, **1,434,538** mentions (**602,913** resolved = **42.0%**), **218,142** review items, `integrity: "ok"`, `fingerprint: 379630b047228b30a940cbc97e84a402203a05f7cc9c9acce72db02358de2dc2` |
 | Secret Manager | `frenchadmin-pg-password`, `frenchadmin-pg-url`, `frenchadmin-token-reader`, `frenchadmin-token-reviewer`, `frenchadmin-token-admin` |
 
 ### Deployment & Cloud Integration Files
@@ -481,10 +481,10 @@ If Option B is selected:
 
 ### Remaining Human / Cost-Gated Steps
 
-1. **Full 7-tax-code LEGI complete; JADE tax global staged:** `legi_tax_global_20261108.tar.gz` (`43,009` XMLs, `skipped_non_tax: 0`) finished in `frenchadmin-ingest-pfrtm` (`2h57m41s`, `exit 0`; `49,522` docs, `95,974` chunks/vectors `active`, `187,286` resolved mentions / `806,927` edges, `2,994 MB` DB). `eval/retrieval-queries.json` (`n=10`): `hybrid_rrf` `10/10` / MRR `0.933` (`lexical_fts` `9/10` / `0.850`). `jade_tax_global_20261108.tar.gz` (`133.4 MB`, `60,877` `<SCT ...>19-` decisions) remains staged in `gs://crmhotep-482020-frenchadmin-data/downloads/` pending owner choice between FTS-only (`RUN_EMBED=0`, ~€0 embed, ~5.5–6.5 GB DB), a recent subset, or upgrading Cloud SQL above `db-g1-small` (`1.7 GB RAM`, `€30/mo` budget).
+1. **Full tax-filtered LEGI, BOFiP, and JADE complete:** `legi_tax_global_20261108.tar.gz` (`43,009` XMLs, `frenchadmin-ingest-pfrtm`), `bofip_stock_live_20261216.tgz` (`6,377` docs, `cr7pc`), and `jade_tax_global_20261108.tar.gz` (`60,877` `<SCT ...>19-` tax decisions, `frenchadmin-ingest-9qcqw`, `3h37m30s`, `0` quarantined, `0` skipped, **FTS-only**) are all ingested on `frenchadmin-pg`: **`110,399` docs**, **`397,258` chunks & FTS rows**, **`95,981` active Vertex AI vectors** (LEGI + BOFiP; `FRENCHADMIN_EMBED_EXCLUDE_CORPORA=jade`), **`1,434,538` mentions** (`602,913` resolved = `42.0%`), **`1,239,202` edges**, **`6,465 MB`** DB on `20 GB SSD` (`db-g1-small`, within `€30/mo` budget).
 2. **Billing budget:** Account-wide `cloud run` budget raised from `€20/month` → **`€30/month`** (`50%`/`90%`/`100%`).
 3. **EU residency migration (before real client dossiers):** Run [deploy/migrate_region.sh](deploy/migrate_region.sh) `--target-region europe-west9 --apply` (Paris; `europe-west1` Belgium also verified HTTP 200 for `gemini-embedding-001`) once you approve region & downtime/cost.
-4. **GitHub CI & legacy Python repo:** `yawo/taxfrance-rust` is temporarily `PUBLIC` with green `Rust CI` (switch back to `PRIVATE` after dev). Parent repo `yawo/frenchadmin` pushed commit `9f5045a` removing `rust/` (161 files deleted).
+4. **GitHub CI & legacy Python repo:** `yawo/taxfrance-rust` is kept **`PUBLIC`** with green `Rust CI`. Parent repo `yawo/frenchadmin` pushed commit `9f5045a` removing `rust/` (161 files deleted).
 5. **Human-signed decider labels:** Populate `eval/decider-labels.jsonl` and run `frenchadmin eval decider` before enabling ML auto-acceptance thresholds (`calibration_approved` stays `false` by default).
 6. **Retrieve tokens locally when needed** (never commit or paste into logs):
    ```bash
