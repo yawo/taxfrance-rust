@@ -660,7 +660,8 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 
 | Component | Name / URL | Details |
 |---|---|---|
-| **API URL (primary)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
+| **API URL (custom domain)** | `https://app.legitaxe.com` | Cloud Run domain mapping (`CNAME ghs.googlehosted.com.`, Cloudflare DNS-only) + Google Trust Services TLS (`WR3`) + direct Cloud Run **IAP Google Auth** (`HTTP/2 302` → Google SSO) |
+| **API URL (Cloud Run)** | `https://frenchadmin-api-349772428000.us-west1.run.app` | Managed HTTPS / TLS 1.3 + direct Cloud Run **IAP Google Auth** (`allUsers` removed; IAP verifies Google SSO and app verifies `ES256` JWT + email allowlist; Bearer RBAC still supported in-app) |
 | **API URL (alt)** | `https://frenchadmin-api-hsultfyvsq-uw.a.run.app` | Auto-generated regional Cloud Run alias |
 | **Cloud Run Service** | `frenchadmin-api` | Active revision `frenchadmin-api-00011-bjv`; `2 vCPU` / `4 GiB`, Gen2, `minScale=0`, `maxScale=3`, Cloud SQL Auth Proxy v2 sidecar (`127.0.0.1:5432`, `--enable-builtin-metrics=false`), `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2` (+ `GEMINI_API_KEY` secret + full-SHA256 `DecisionCacheKey` + `apply_thresholds`), `/models` mount removed, TCP `startupProbe` on `8080`, `iap-enabled: true` |
 | **Cloud Run Jobs** | `frenchadmin-init`, `frenchadmin-ingest`, `frenchadmin-embed` | Schema **v6** + `pgvector`; populated with **`110,399`** core docs / **`397,258`** chunks (**`43,011`** tax LEGI across all 7 tax codes, **`6,377`** BOFiP stock, **`61,011`** tax JADE FTS-only) + **`1,550`** supplementary docs (`1,321` `rep_min`, `229` `convention_fiscale`), **`1,239,202`** edges, **`1,434,538`** mentions (**`602,913`** resolved = **`42.0%`**), **`218,142`** review items, and **`96,261`** active Vertex AI `1024`-dim vectors (`integrity: "ok"`, DB **`6,465 MB`**) |
@@ -692,7 +693,7 @@ FrenchAdmin (Rust, schema **v6**, `profile = "prod"`, hybrid **BGE-M3 ONNX INT8*
 On Cloud Run, **Identity-Aware Proxy (IAP)** gates the edge (`allUsers` invoker removed; unauthenticated requests receive `302` to Google OAuth). Inside `frenchadmin`, requests are authenticated via verified `x-goog-iap-jwt-assertion` (`ES256`) **or** `Authorization: Bearer <token>` (Bearer takes precedence when present, for local/direct API coexistence). Retrieve role-scoped Bearer tokens from Secret Manager on demand (never commit or paste plaintext tokens into logs):
 
 ```bash
-export FA_URL="https://frenchadmin-api-349772428000.us-west1.run.app"
+export FA_URL="https://app.legitaxe.com"
 
 READER_TOKEN="$(gcloud secrets versions access latest --secret=frenchadmin-token-reader --project=crmhotep-482020)"
 REVIEWER_TOKEN="$(gcloud secrets versions access latest --secret=frenchadmin-token-reviewer --project=crmhotep-482020)"
@@ -736,7 +737,7 @@ unset READER_TOKEN REVIEWER_TOKEN ADMIN_TOKEN
 
 ### How to Access the Embedded Web UI
 
-Direct Cloud Run **Identity-Aware Proxy (IAP)** protects `https://frenchadmin-api-349772428000.us-west1.run.app/`:
+Direct Cloud Run **Identity-Aware Proxy (IAP)** protects `https://app.legitaxe.com/` (and `https://frenchadmin-api-349772428000.us-west1.run.app/`):
 
 1. **Browser Google SSO (default):** Open `$FA_URL/` in a browser and sign in with an allowlisted Google account (`roles/iap.httpsResourceAccessor` + `FRENCHADMIN_IAP_{ADMINS,REVIEWERS,READERS}`). After redirect, the embedded UI calls `GET /api/v1/auth/me` and displays `Google SSO : <email> (<role>)` with no Bearer token pasting needed.
 2. **Manage allowlists:** Re-run [deploy/enable_iap.sh](deploy/enable_iap.sh) with updated `--admins`, `--reviewers`, and `--readers` lists (uses `^;^` env var delimiter so comma-separated emails are preserved).

@@ -374,7 +374,8 @@ If Option B is selected:
 
 | Resource | Value |
 |---|---|
-| Cloud Run Service | `frenchadmin-api` (`https://frenchadmin-api-349772428000.us-west1.run.app`, alt `https://frenchadmin-api-hsultfyvsq-uw.a.run.app`) |
+| Cloud Run Service | `frenchadmin-api` (`https://app.legitaxe.com` custom domain + `https://frenchadmin-api-349772428000.us-west1.run.app`, alt `https://frenchadmin-api-hsultfyvsq-uw.a.run.app`) |
+| Custom Domain | `app.legitaxe.com` (`CNAME ghs.googlehosted.com.`, Cloudflare DNS-only / grey cloud; Cloud Run domain mapping `Ready=True`, `CertificateProvisioned=True`, Google Trust Services `WR3` TLS cert valid `2026-12-29` → `2027-03-29`, verified `HTTP/2 302` → Google SSO IAP) |
 | Active Revision | `frenchadmin-api-00011-bjv` (100% traffic, `run.googleapis.com/iap-enabled: 'true'`, `FRENCHADMIN_EMBED_PROVIDER=vertex`, `FRENCHADMIN_DECIDER_PROVIDER=gemini-decision-2`, `GEMINI_API_KEY` secret ref, `/models` mount removed, `--enable-builtin-metrics=false`) |
 | Cloud Run Jobs | `frenchadmin-init` (schema **v6** + `pgvector`), `frenchadmin-ingest` (`frenchadmin-ingest-cr7pc` succeeded — full BOFiP stock + batched `crossref-index` in **`2m37s`** + Vertex AI embed), `frenchadmin-embed` (standalone backfill job) |
 | Cloud Scheduler | `frenchadmin-daily-sync` (`30 4 * * *`, `Europe/Paris`, `ENABLED`, invokes `frenchadmin-ingest:run` as `frenchadmin-run` with `roles/run.invoker`, `AUTO_DISCOVER=1`, `RUN_CROSSREF=1`, `RUN_EMBED=1`) |
@@ -383,7 +384,7 @@ If Option B is selected:
 | Cloud SQL Instance | `frenchadmin-pg` (`POSTGRES_17`, `enterprise`, `us-west1-b`, `db-g1-small`, `20GB` SSD auto-increase, PITR + 7 daily backups, `0` public authorized networks, **DB size `6,465 MB`**) |
 | Cloud SQL Connection | `crmhotep-482020:us-west1:frenchadmin-pg` (accessed strictly via Auth Proxy v2 sidecar on `127.0.0.1:5432`) |
 | Artifact Registry | `us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:1a22018` (`:latest`; prior `:b90fc76` / `00010-ckh`, `:e8f0624`, `:c17c923`, `:b9b2fbc` / `00009-mn7`, `:fd53ee8` / `00008-5tz`, `:b950e1a` / `00007-44f`, `:23b7a0b` / `00006-x9m`) |
-| Cloud Build | `c8073cb7-301c-4e8b-af43-e10aa423f7f6` (`global` pool, `E2_HIGHCPU_8`, **3m36s**, `SUCCESS`; prior `d6d6a87a-...`, `3485874d-...`, `452fb322-...`) |
+| Cloud Build | `fe261dc1-a10b-4110-b09c-96acfc629077` (`global` pool, `E2_HIGHCPU_8`, **3m43s**, `SUCCESS`; prior `c8073cb7-...`, `d6d6a87a-...`, `3485874d-...`, `452fb322-...`) |
 | Service Account | `frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com` (`roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/aiplatform.user`, bucket `roles/storage.objectAdmin`, job `roles/run.invoker` on `frenchadmin-ingest`) |
 | Cloud Run Invoker | `service-349772428000@gcp-sa-iap.iam.gserviceaccount.com` only (`allUsers` removed) |
 | IAP Audience | `/projects/349772428000/locations/us-west1/services/frenchadmin-api` (`roles/iap.httpsResourceAccessor` bound to the 6 allowlisted Google accounts) |
