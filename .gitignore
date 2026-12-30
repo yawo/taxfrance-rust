@@ -12,3 +12,4 @@ state/
 target/
 web/node_modules/
 web/dist/
+.impeccable/config.local.json
