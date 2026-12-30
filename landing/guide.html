@@ -6,12 +6,12 @@
     <title>Guide d’utilisation — LégiTaxe</title>
     <meta
       name="description"
-      content="Mode d’emploi complet de LégiTaxe pour les avocats fiscalistes, experts-comptables, juristes fiscaux et dirigeants : recherche à la date des faits, lecteur 360°, synthèse A4, dossiers clients, audit de citations et simulateurs."
+      content="Manuel visuel et interactif de LégiTaxe pour les avocats fiscalistes, experts-comptables, juristes fiscaux et dirigeants."
     />
     <meta property="og:title" content="Guide d’utilisation — LégiTaxe" />
     <meta
       property="og:description"
-      content="Apprenez à rechercher, vérifier, comparer, citer et documenter vos dossiers fiscaux avec LégiTaxe."
+      content="Schémas, cartes de requêtes, lecteur interactif et matrice des outils pour maîtriser LégiTaxe en quelques minutes."
     />
     <meta property="og:type" content="article" />
     <meta property="og:url" content="https://legitaxe.com/guide.html" />
@@ -22,6 +22,7 @@
     />
     <link rel="stylesheet" href="./styles.css" />
     <script src="./app.js" defer></script>
+    <script src="./guide.js" defer></script>
   </head>
   <body>
     <a href="#main" class="sr-only">Aller au contenu principal</a>
@@ -63,32 +64,61 @@
     </header>
 
     <main id="main">
-      <!-- Guide Header -->
+      <!-- Guide Hero + Instant Search & Filter -->
       <section class="guide-hero">
         <div class="container">
-          <h1 class="guide-title">Guide d’utilisation LégiTaxe.</h1>
-          <p class="guide-lead">
-            Tout ce qu’il faut pour prendre en main l’espace de travail en cinq minutes : rechercher
-            au bon exercice, lire un texte avec ses renvois, préparer une note client A4, auditer un
-            brouillon et suivre vos dossiers.
-          </p>
+          <div class="guide-hero-grid">
+            <div>
+              <h1 class="guide-title">Manuel pratique LégiTaxe.</h1>
+              <p class="guide-lead">
+                Schémas, exemples de requêtes à copier, anatomie du lecteur et matrice des outils
+                pour maîtriser chaque fonction en cinq minutes.
+              </p>
+            </div>
+            <div class="guide-toolbar">
+              <div class="search-box">
+                <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.5-3.5" />
+                </svg>
+                <label for="guide-search" class="sr-only">Rechercher dans le guide</label>
+                <input
+                  id="guide-search"
+                  type="search"
+                  placeholder="Chercher dans le guide (ex. L. 80 A, TVA, Ctrl+K…)"
+                />
+                <button id="guide-search-clear" type="button" class="search-clear" hidden aria-label="Effacer">
+                  ×
+                </button>
+              </div>
+              <div class="filter-pills" role="group" aria-label="Filtrer par thème">
+                <button type="button" class="pill is-active" data-guide-filter="all" aria-pressed="true">Tout</button>
+                <button type="button" class="pill" data-guide-filter="start" aria-pressed="false">Démarrer</button>
+                <button type="button" class="pill" data-guide-filter="search" aria-pressed="false">Rechercher</button>
+                <button type="button" class="pill" data-guide-filter="analyze" aria-pressed="false">Analyser</button>
+                <button type="button" class="pill" data-guide-filter="tools" aria-pressed="false">Outils</button>
+                <button type="button" class="pill" data-guide-filter="access" aria-pressed="false">Accès</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- Two-column Manual -->
+      <!-- Two-column Interactive Manual -->
       <div class="container guide-layout">
         <aside class="guide-toc" aria-label="Sommaire du guide">
           <div class="toc-title">Sommaire</div>
           <ol>
-            <li><a href="#premiers-pas">Premiers pas</a></li>
-            <li><a href="#rechercher">Bien rechercher</a></li>
-            <li><a href="#lecteur">Lire un texte à 360°</a></li>
-            <li><a href="#synthese">Synthèse &amp; note A4</a></li>
+            <li><a href="#parcours-visuel">Vue d’ensemble</a></li>
+            <li><a href="#rechercher">Recettes de recherche</a></li>
+            <li><a href="#statuts">Statuts de vigueur</a></li>
+            <li><a href="#lecteur">Anatomie du lecteur 360°</a></li>
             <li><a href="#graphe">Graphe d’autorités</a></li>
-            <li><a href="#dossiers">Dossiers clients &amp; veille</a></li>
-            <li><a href="#outils">Outils fiscaux pratiques</a></li>
+            <li><a href="#synthese">Synthèse &amp; note A4</a></li>
+            <li><a href="#dossiers">Dossiers &amp; veille</a></li>
+            <li><a href="#outils">Outils &amp; simulateurs</a></li>
             <li><a href="#raccourcis">Raccourcis clavier</a></li>
-            <li><a href="#confidentialite">Confidentialité &amp; rôle</a></li>
+            <li><a href="#roles">Rôles &amp; confidentialité</a></li>
           </ol>
           <div class="toc-cta">
             <a href="https://app.legitaxe.com" class="btn btn-primary btn-full">
@@ -98,290 +128,485 @@
         </aside>
 
         <article class="guide-article">
-          <!-- 1 -->
-          <section id="premiers-pas" class="guide-section">
-            <h2>Premiers pas</h2>
+          <div id="guide-empty" class="empty-filter" hidden>
+            <strong>Aucune rubrique ne correspond à votre filtre.</strong>
+            <p>Effacez la recherche ou sélectionnez «&nbsp;Tout&nbsp;» pour afficher l’ensemble du manuel.</p>
+          </div>
+
+          <!-- 1. Visual Flow Diagram -->
+          <section id="parcours-visuel" class="guide-section" data-section-cat="start">
+            <h2>La méthode en quatre étapes</h2>
             <p>
-              Connectez-vous sur <a href="https://app.legitaxe.com">app.legitaxe.com</a> avec votre
-              compte autorisé. L’interface s’organise en une barre supérieure permanente et un menu
-              latéral regroupé par métier&nbsp;:
+              Quel que soit votre dossier — consultation, contrôle fiscal, arrêté de comptes ou
+              question d’un dirigeant — le parcours suit toujours la même logique de sécurisation.
             </p>
-            <ul class="guide-list">
-              <li>
-                <strong>Recherche&nbsp;:</strong> recherche principale et lecteur 360°, synthèse de
-                preuves, graphe d’autorités.
-              </li>
-              <li>
-                <strong>Dossiers &amp; Veille&nbsp;:</strong> dossiers clients avec alertes de
-                changement, veille fiscale et échéancier, notes privées du cabinet (visibles selon
-                votre rôle).
-              </li>
-              <li>
-                <strong>Outils fiscaux&nbsp;:</strong> audit de citations sur brouillon, contrôle
-                d’opposabilité L. 80 A / L. 80 B, calculateurs CGI 2025/2026 et modèles de
-                courriers.
-              </li>
-              <li>
-                <strong>Administration&nbsp;:</strong> réservé aux réviseurs et administrateurs pour
-                contrôler la qualité des renvois et l’état du fonds documentaire.
-              </li>
-            </ul>
+
+            <div class="flow-diagram-card">
+              <svg class="flow-svg" viewBox="0 0 780 148" role="img" aria-label="Parcours en 4 étapes : Date des faits, Recherche, Vérification 360, Livrable">
+                <defs>
+                  <marker id="guide-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M0 1L10 5L0 9z" fill="var(--accent)" />
+                  </marker>
+                </defs>
+                <g stroke="var(--accent)" stroke-width="1.6" fill="none">
+                  <line x1="176" y1="74" x2="202" y2="74" marker-end="url(#guide-arr)" />
+                  <line x1="376" y1="74" x2="402" y2="74" marker-end="url(#guide-arr)" />
+                  <line x1="576" y1="74" x2="602" y2="74" marker-end="url(#guide-arr)" />
+                </g>
+                <rect x="4" y="18" width="170" height="112" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4" />
+                <text x="20" y="46" font-size="11" font-weight="700" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">ÉTAPE 1</text>
+                <text x="20" y="72" font-size="15" font-weight="600" fill="var(--ink)">Date des faits</text>
+                <text x="20" y="94" font-size="11.5" fill="var(--ink-muted)">Fixez l’exercice ou</text>
+                <text x="20" y="110" font-size="11.5" fill="var(--ink-muted)">la date d’opération.</text>
+
+                <rect x="204" y="18" width="170" height="112" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4" />
+                <text x="220" y="46" font-size="11" font-weight="700" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">ÉTAPE 2</text>
+                <text x="220" y="72" font-size="15" font-weight="600" fill="var(--ink)">Recherche</text>
+                <text x="220" y="94" font-size="11.5" fill="var(--ink-muted)">Loi, BOFiP, arrêts</text>
+                <text x="220" y="110" font-size="11.5" fill="var(--ink-muted)">&amp; réponses JO.</text>
+
+                <rect x="404" y="18" width="170" height="112" rx="10" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4" />
+                <text x="420" y="46" font-size="11" font-weight="700" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">ÉTAPE 3</text>
+                <text x="420" y="72" font-size="15" font-weight="600" fill="var(--ink)">Lecture 360°</text>
+                <text x="420" y="94" font-size="11.5" fill="var(--ink-muted)">Versions, citations</text>
+                <text x="420" y="110" font-size="11.5" fill="var(--ink-muted)">&amp; opposabilité.</text>
+
+                <rect x="604" y="18" width="170" height="112" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5" />
+                <text x="620" y="46" font-size="11" font-weight="700" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">ÉTAPE 4</text>
+                <text x="620" y="72" font-size="15" font-weight="600" fill="var(--ink)">Livrable</text>
+                <text x="620" y="94" font-size="11.5" fill="var(--ink-secondary)">Note A4 sourcée ou</text>
+                <text x="620" y="110" font-size="11.5" fill="var(--ink-secondary)">dossier client suivi.</text>
+              </svg>
+            </div>
+
+            <div class="workspace-cards">
+              <div class="ws-card">
+                <span class="ws-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+                  </svg>
+                </span>
+                <h3>Recherche</h3>
+                <p>Moteur principal, lecteur à double volet, synthèse de preuves et graphe de renvois.</p>
+              </div>
+              <div class="ws-card">
+                <span class="ws-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                  </svg>
+                </span>
+                <h3>Dossiers &amp; Veille</h3>
+                <p>Classement par client, détection des textes modifiés, alertes BOFiP et calendrier.</p>
+              </div>
+              <div class="ws-card">
+                <span class="ws-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 7h8M8 12h3M13 12h3M8 16h3M13 16h3" />
+                  </svg>
+                </span>
+                <h3>Outils fiscaux</h3>
+                <p>Audit de brouillon, contrôle L. 80 A / B, simulateurs CGI 2025/2026 et modèles.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. Interactive Search Recipes -->
+          <section id="rechercher" class="guide-section" data-section-cat="search">
+            <h2>Recettes de recherche prêtes à copier</h2>
+            <p>
+              Choisissez un cas concret ci-dessous pour voir la requête recommandée, la date à
+              sélectionner et les filtres adaptés.
+            </p>
+
+            <div class="recipe-card">
+              <div class="recipe-tabs" role="tablist" aria-label="Cas de recherche">
+                <button type="button" role="tab" class="recipe-tab is-active" data-recipe-tab="pme" aria-selected="true">IS PME</button>
+                <button type="button" role="tab" class="recipe-tab" data-recipe-tab="controle" aria-selected="false">Contrôle fiscal</button>
+                <button type="button" role="tab" class="recipe-tab" data-recipe-tab="doctrine" aria-selected="false">Opposabilité</button>
+                <button type="button" role="tab" class="recipe-tab" data-recipe-tab="immo" aria-selected="false">Plus-value</button>
+              </div>
+
+              <div class="recipe-panel" data-recipe-panel="pme">
+                <div class="recipe-query-row">
+                  <code class="recipe-query">impôt sur les sociétés taux réduit PME 42 500</code>
+                  <button type="button" class="btn btn-secondary btn-sm" data-copy-text="impôt sur les sociétés taux réduit PME 42 500">
+                    Copier
+                  </button>
+                </div>
+                <dl class="recipe-meta">
+                  <div><dt>Date conseillée</dt><dd>Date de clôture de l’exercice</dd></div>
+                  <div><dt>Filtres conseillés</dt><dd><span class="badge badge-legi">LEGI</span> <span class="badge badge-bofip">BOFiP</span></dd></div>
+                  <div><dt>Ce que vous obtenez</dt><dd>Article 219 I-b du CGI + doctrine BOI-IS-LIQ-20-10 sur les conditions de détention.</dd></div>
+                </dl>
+              </div>
+
+              <div class="recipe-panel" data-recipe-panel="controle" hidden>
+                <div class="recipe-query-row">
+                  <code class="recipe-query">droit de reprise administration fiscale prescription</code>
+                  <button type="button" class="btn btn-secondary btn-sm" data-copy-text="droit de reprise administration fiscale prescription">
+                    Copier
+                  </button>
+                </div>
+                <dl class="recipe-meta">
+                  <div><dt>Date conseillée</dt><dd>Année de l’exercice contrôlé (ex. 2023-12-31)</dd></div>
+                  <div><dt>Filtres conseillés</dt><dd><span class="badge badge-legi">LEGI</span> <span class="badge badge-jade">JADE</span></dd></div>
+                  <div><dt>Ce que vous obtenez</dt><dd>Délais de reprise LPF applicables à la date + jurisprudence sur la prescription.</dd></div>
+                </dl>
+              </div>
+
+              <div class="recipe-panel" data-recipe-panel="doctrine" hidden>
+                <div class="recipe-query-row">
+                  <code class="recipe-query">opposabilité doctrine administrative BOFiP L. 80 A</code>
+                  <button type="button" class="btn btn-secondary btn-sm" data-copy-text="opposabilité doctrine administrative BOFiP L. 80 A">
+                    Copier
+                  </button>
+                </div>
+                <dl class="recipe-meta">
+                  <div><dt>Date conseillée</dt><dd>Date d’exigibilité de l’impôt</dd></div>
+                  <div><dt>Filtres conseillés</dt><dd><span class="badge badge-bofip">BOFiP</span> <span class="badge badge-rm">Réponses JO</span></dd></div>
+                  <div><dt>Ce que vous obtenez</dt><dd>Articles L. 80 A / B du LPF, doctrine BOFiP et réponses ministérielles invocables.</dd></div>
+                </dl>
+              </div>
+
+              <div class="recipe-panel" data-recipe-panel="immo" hidden>
+                <div class="recipe-query-row">
+                  <code class="recipe-query">plus-values immobilières abattement durée détention</code>
+                  <button type="button" class="btn btn-secondary btn-sm" data-copy-text="plus-values immobilières abattement durée détention">
+                    Copier
+                  </button>
+                </div>
+                <dl class="recipe-meta">
+                  <div><dt>Date conseillée</dt><dd>Date de signature de l’acte de cession</dd></div>
+                  <div><dt>Filtres conseillés</dt><dd><span class="badge badge-legi">LEGI</span> <span class="badge badge-bofip">BOFiP</span></dd></div>
+                  <div><dt>Ce que vous obtenez</dt><dd>Règles de calcul IR et prélèvements sociaux avec exemples BOFiP commentés.</dd></div>
+                </dl>
+              </div>
+            </div>
 
             <div class="tip-box">
-              <strong>Réflexe n°&nbsp;1 — Réglez la «&nbsp;Date des faits&nbsp;» dès l’ouverture.</strong>
+              <strong>Saut direct instantané avec <kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd></strong>
               <p>
-                Dans la barre du haut, choisissez la date de l’opération, de l’acte ou de l’exercice
-                contrôlé (raccourcis <em>Aujourd’hui</em> ou <em>2025-06-01</em>). Cette date vous
-                suit partout&nbsp;: recherche, lecteur, synthèse de preuves et graphe.
+                Vous connaissez déjà la référence&nbsp;? Tapez directement <em>CGI 197</em>,
+                <em>L. 80 A</em> ou <em>BOI-TVA-DED</em> depuis n’importe quel écran pour ouvrir la
+                fiche sans repasser par la recherche.
               </p>
             </div>
           </section>
 
-          <!-- 2 -->
-          <section id="rechercher" class="guide-section">
-            <h2>Bien rechercher</h2>
+          <!-- 3. Validity Status Cards -->
+          <section id="statuts" class="guide-section" data-section-cat="search">
+            <h2>Lire les statuts de vigueur en un coup d’œil</h2>
             <p>
-              Vous pouvez interroger LégiTaxe en langage naturel, par référence exacte ou grâce au
-              saut rapide <kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd>
-              (<kbd class="kbd">⌘</kbd> + <kbd class="kbd">K</kbd> sur Mac).
+              Chaque résultat affiche un statut calculé par rapport à la <strong>Date des faits</strong>
+              sélectionnée en haut de l’écran. Voici la conduite à tenir dans chaque cas.
+            </p>
+
+            <div class="status-grid">
+              <div class="status-card">
+                <span class="badge tone-ok">En vigueur</span>
+                <p>Le texte s’applique pleinement à la date retenue. Vous pouvez le citer dans votre analyse.</p>
+              </div>
+              <div class="status-card">
+                <span class="badge tone-warn">Version antérieure / future</span>
+                <p>Une rédaction différente existe à une autre date. Ouvrez l’onglet <em>Versions</em> pour comparer.</p>
+              </div>
+              <div class="status-card">
+                <span class="badge tone-danger">Abrogé</span>
+                <p>Le texte n’est plus applicable à cette date. Ne l’invoquez que pour un exercice antérieur couvert.</p>
+              </div>
+              <div class="status-card">
+                <span class="badge tone-neutral">Date non précisée</span>
+                <p>La source officielle n’indique pas de borne exacte. LégiTaxe n’invente jamais une date manquante.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. Interactive Reader 360° Anatomy -->
+          <section id="lecteur" class="guide-section" data-section-cat="analyze">
+            <h2>Anatomie interactive du Lecteur 360°</h2>
+            <p>
+              Cliquez sur un repère numéroté dans la fiche ci-dessous pour découvrir ce que permet
+              chaque zone du lecteur.
+            </p>
+
+            <div class="anatomy-card">
+              <div class="anatomy-mock">
+                <div class="anatomy-bar">
+                  <div class="anatomy-bar-left">
+                    <span class="badge badge-legi">LEGI</span>
+                    <span class="badge tone-ok">En vigueur</span>
+                    <span class="mono anatomy-id">CGI · art. 197</span>
+                  </div>
+                  <div class="anatomy-actions">
+                    <button type="button" class="hotspot is-active" data-hotspot="citer" aria-pressed="true">1. Citer</button>
+                    <button type="button" class="hotspot" data-hotspot="graphe" aria-pressed="false">2. Graphe</button>
+                    <button type="button" class="hotspot" data-hotspot="epingle" aria-pressed="false">3. Épingler</button>
+                    <button type="button" class="hotspot" data-hotspot="officiel" aria-pressed="false">4. Officiel</button>
+                  </div>
+                </div>
+                <div class="anatomy-tabs">
+                  <button type="button" class="hotspot" data-hotspot="texte" aria-pressed="false">5. Texte</button>
+                  <button type="button" class="hotspot" data-hotspot="versions" aria-pressed="false">6. Versions</button>
+                  <button type="button" class="hotspot" data-hotspot="backlinks" aria-pressed="false">7. Qui cite&nbsp;?</button>
+                  <button type="button" class="hotspot" data-hotspot="notes" aria-pressed="false">8. Notes privées</button>
+                </div>
+              </div>
+
+              <div class="anatomy-explain" aria-live="polite">
+                <div data-hotspot-info="citer">
+                  <strong>1. Citer (raccourci <kbd class="kbd">C</kbd>)</strong>
+                  <p>Copie instantanément la référence proprement formatée avec sa date d’applicabilité — prête à coller dans une consultation ou un courriel client.</p>
+                </div>
+                <div data-hotspot-info="graphe" hidden>
+                  <strong>2. Graphe</strong>
+                  <p>Ouvre la carte des liens autour de ce texte : commentaires BOFiP, arrêts qui l’appliquent et articles voisins du code.</p>
+                </div>
+                <div data-hotspot-info="epingle" hidden>
+                  <strong>3. Épingler (raccourci <kbd class="kbd">P</kbd>)</strong>
+                  <p>Enregistre cette version précise dans votre dossier client actif. Si le texte évolue plus tard, une alerte de dérive s’affiche automatiquement.</p>
+                </div>
+                <div data-hotspot-info="officiel" hidden>
+                  <strong>4. Officiel</strong>
+                  <p>Ouvre la publication source originale sur Légifrance, BOFiP-Impôts ou Conseil d’État pour contrôle contradictoire immédiat.</p>
+                </div>
+                <div data-hotspot-info="texte" hidden>
+                  <strong>5. Texte</strong>
+                  <p>Affichage éditorial confortable avec mise en évidence claire des dates <em>En vigueur du</em>, <em>Jusqu’au</em> et <em>Publié le</em>.</p>
+                </div>
+                <div data-hotspot-info="versions" hidden>
+                  <strong>6. Versions (raccourci <kbd class="kbd">D</kbd>)</strong>
+                  <p>Affiche l’historique des rédactions successives et souligne en vert les ajouts et en rouge les suppressions entre deux lois de finances.</p>
+                </div>
+                <div data-hotspot-info="backlinks" hidden>
+                  <strong>7. Qui cite&nbsp;?</strong>
+                  <p>Liste tous les autres textes officiels (articles, BOFiP, jurisprudence) qui renvoient directement vers cet article à la date choisie.</p>
+                </div>
+                <div data-hotspot-info="notes" hidden>
+                  <strong>8. Notes privées</strong>
+                  <p>Ajoutez vos commentaires internes rattachés à l’article. Ces notes restent strictement privées et invisibles hors de votre équipe autorisée.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 5. Interactive Authority Graph Diagram -->
+          <section id="graphe" class="guide-section" data-section-cat="analyze">
+            <h2>Comprendre le Graphe d’autorités</h2>
+            <p>
+              Le graphe montre comment une règle s’articule entre loi, doctrine, jurisprudence et
+              réponses parlementaires. <strong>Cliquez sur un bloc</strong> pour voir son rôle et sa
+              force juridique.
+            </p>
+
+            <div class="graph-demo-card">
+              <svg class="graph-demo-svg" viewBox="0 0 680 230" role="img" aria-label="Exemple interactif de graphe juridique autour de CGI art. 219 I-b">
+                <!-- Solid official link -->
+                <line x1="210" y1="115" x2="405" y2="55" stroke="var(--accent)" stroke-width="2" />
+                <text x="275" y="72" font-size="10.5" fill="var(--accent)" font-weight="600">lien officiel</text>
+                <!-- Dashed extracted citations -->
+                <line x1="210" y1="115" x2="405" y2="125" stroke="var(--ink-muted)" stroke-width="1.6" stroke-dasharray="5 4" />
+                <text x="262" y="114" font-size="10.5" fill="var(--ink-muted)">citation détectée</text>
+                <line x1="210" y1="115" x2="405" y2="190" stroke="var(--ink-muted)" stroke-width="1.6" stroke-dasharray="5 4" />
+
+                <!-- Nodes -->
+                <g class="gnode is-selected" data-gnode="cgi" tabindex="0" role="button" aria-pressed="true" aria-label="CGI article 219 I-b">
+                  <rect x="24" y="83" width="186" height="64" rx="10" fill="var(--legi-soft)" stroke="var(--legi)" stroke-width="2" />
+                  <text x="40" y="108" font-size="10.5" font-weight="700" fill="var(--legi)">LOI · CGI</text>
+                  <text x="40" y="130" font-size="14" font-weight="600" fill="var(--ink)">Art. 219 I-b</text>
+                </g>
+
+                <g class="gnode" data-gnode="bofip" tabindex="0" role="button" aria-pressed="false" aria-label="BOI-IS-LIQ-20-10">
+                  <rect x="408" y="24" width="246" height="58" rx="10" fill="var(--bofip-soft)" stroke="var(--bofip)" stroke-width="1.6" />
+                  <text x="424" y="48" font-size="10.5" font-weight="700" fill="var(--bofip)">DOCTRINE · BOFiP</text>
+                  <text x="424" y="68" font-size="13.5" font-weight="600" fill="var(--ink)">BOI-IS-LIQ-20-10</text>
+                </g>
+
+                <g class="gnode" data-gnode="jade" tabindex="0" role="button" aria-pressed="false" aria-label="Jurisprudence Conseil d'Etat">
+                  <rect x="408" y="96" width="246" height="58" rx="10" fill="var(--jade-soft)" stroke="var(--jade)" stroke-width="1.6" />
+                  <text x="424" y="120" font-size="10.5" font-weight="700" fill="var(--jade)">JURISPRUDENCE</text>
+                  <text x="424" y="140" font-size="13.5" font-weight="600" fill="var(--ink)">Décisions CE · CAA · TA</text>
+                </g>
+
+                <g class="gnode" data-gnode="rm" tabindex="0" role="button" aria-pressed="false" aria-label="Réponse ministérielle JO">
+                  <rect x="408" y="166" width="246" height="54" rx="10" fill="var(--rm-soft)" stroke="var(--rm)" stroke-width="1.6" />
+                  <text x="424" y="188" font-size="10.5" font-weight="700" fill="var(--rm)">RÉPONSE JO</text>
+                  <text x="424" y="207" font-size="13" font-weight="600" fill="var(--ink)">Réponses ministérielles</text>
+                </g>
+              </svg>
+
+              <div class="graph-demo-info" aria-live="polite">
+                <div data-ginfo="cgi">
+                  <strong>CGI, art. 219 I-b (Source législative)</strong>
+                  <p>Point de départ légal. Le trait plein indique un renvoi officiel publié ; les pointillés signalent les textes qui citent cet article dans leur corps.</p>
+                </div>
+                <div data-ginfo="bofip" hidden>
+                  <strong>BOI-IS-LIQ-20-10 (Doctrine opposable)</strong>
+                  <p>Commentaire officiel de l’administration fiscale précisant l’interprétation du taux réduit PME. Invocable au titre de l’article L. 80 A du LPF.</p>
+                </div>
+                <div data-ginfo="jade" hidden>
+                  <strong>Jurisprudence administrative (CE, CAA, TA)</strong>
+                  <p>Décisions éclairant les cas litigieux d’application (ex. notion de détention continue par des personnes physiques).</p>
+                </div>
+                <div data-ginfo="rm" hidden>
+                  <strong>Réponses ministérielles publiées au JO</strong>
+                  <p>Prises de position officielles complémentaires pouvant conforter votre analyse ou être opposées à l’administration.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 6. Synthesis & A4 -->
+          <section id="synthese" class="guide-section" data-section-cat="analyze">
+            <h2>Synthèse de preuves &amp; export A4</h2>
+            <div class="steps-grid">
+              <div class="step-card">
+                <span class="step-badge">1</span>
+                <h3>Fixer la date</h3>
+                <p>Obligatoire avant de lancer la synthèse pour garantir la vigueur des textes retenus.</p>
+              </div>
+              <div class="step-card">
+                <span class="step-badge">2</span>
+                <h3>Poser la question</h3>
+                <p>Précisez l’impôt, la forme de la société et l’opération envisagée.</p>
+              </div>
+              <div class="step-card">
+                <span class="step-badge">3</span>
+                <h3>Contrôler la suffisance</h3>
+                <p>Un voyant indique si les sources suffisent ou si des faits manquent encore.</p>
+              </div>
+              <div class="step-card">
+                <span class="step-badge">4</span>
+                <h3>Exporter en A4</h3>
+                <p>Téléchargez une <em>Note HTML A4</em> prête à imprimer ou en PDF pour le dossier client.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 7. Dossiers & Watchlists -->
+          <section id="dossiers" class="guide-section" data-section-cat="tools">
+            <h2>Dossiers clients &amp; veille fiscale</h2>
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Fonction</th>
+                    <th scope="col">À quoi elle sert</th>
+                    <th scope="col">Signe distinctif</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Dossier client actif</strong></td>
+                    <td>Regrouper articles, BOFiP, notes et simulations pour un client donné.</td>
+                    <td>Badge <em>Actif</em> affiché en haut de l’écran.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Alerte de dérive</strong></td>
+                    <td>Détecter si un texte épinglé a changé ou été abrogé depuis votre étude.</td>
+                    <td>Bandeau rouge <em>Dérive détectée</em> dans le dossier.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Export de dossier</strong></td>
+                    <td>Archiver une synthèse complète avec toutes les pièces retenues.</td>
+                    <td>Bouton <em>Export HTML</em> prêt à imprimer.</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Veille &amp; échéancier</strong></td>
+                    <td>Suivre une série BOFiP (ex. <em>BOI-IS-LIQ</em>), un article ou un mot-clé.</td>
+                    <td>Flux d’actualités et calendrier fiscal <em>.ics</em>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 8. Tools Matrix + Calculators Cards -->
+          <section id="outils" class="guide-section" data-section-cat="tools">
+            <h2>Outils fiscaux &amp; simulateurs CGI 2025/2026</h2>
+            <p>
+              Chaque outil s’appuie directement sur les textes officiels et produit un résultat
+              exploitable dans vos dossiers clients.
             </p>
 
             <div class="guide-table-wrap">
               <table class="guide-table">
                 <thead>
                   <tr>
-                    <th scope="col">Vous cherchez</th>
-                    <th scope="col">Exemple à saisir</th>
+                    <th scope="col">Outil</th>
+                    <th scope="col">Ce que vous entrez</th>
+                    <th scope="col">Ce que vous obtenez</th>
+                    <th scope="col">Conservation</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td>Une notion ou une règle</td>
-                    <td>«&nbsp;taux réduit IS PME conditions capital&nbsp;»</td>
+                    <td><strong>Audit de citations</strong></td>
+                    <td>Un brouillon de note ou de courrier</td>
+                    <td>Chaque référence vérifiée (valide, abrogée, ambiguë, introuvable)</td>
+                    <td>Aucune (éphémère)</td>
                   </tr>
                   <tr>
-                    <td>Un article de code</td>
-                    <td>«&nbsp;CGI 197&nbsp;» ou «&nbsp;L. 80 A&nbsp;» dans <kbd class="kbd">Ctrl+K</kbd></td>
+                    <td><strong>Opposabilité L. 80 A / B</strong></td>
+                    <td>Vos références BOFiP et réponses JO</td>
+                    <td>Rapport sur la portée opposable à la date retenue</td>
+                    <td>À la demande</td>
                   </tr>
                   <tr>
-                    <td>Une doctrine administrative</td>
-                    <td>«&nbsp;BOI-IS-LIQ-20-10&nbsp;» ou «&nbsp;opposabilité BOFiP L. 80 A&nbsp;»</td>
-                  </tr>
-                  <tr>
-                    <td>Un sujet de contentieux</td>
-                    <td>«&nbsp;droit de reprise prescription insuffisance&nbsp;»</td>
-                  </tr>
-                  <tr>
-                    <td>Une règle de TVA ou patrimoniale</td>
-                    <td>«&nbsp;TVA déduction immobilisations&nbsp;» ou «&nbsp;plus-values immobilières abattement&nbsp;»</td>
+                    <td><strong>Modèles &amp; ICS</strong></td>
+                    <td>Les champs du dossier ou de la procédure</td>
+                    <td>Courrier prêt à relire + délais ajoutables à votre agenda</td>
+                    <td>Locale au choix</td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
-            <h3>Affiner les résultats</h3>
-            <ul class="guide-list">
-              <li>
-                <strong>Filtrer par nature de source&nbsp;:</strong> cliquez sur les filtres
-                <span class="badge badge-legi">LEGI</span> (loi),
-                <span class="badge badge-bofip">BOFiP</span> (doctrine) ou
-                <span class="badge badge-jade">JADE</span> (jurisprudence administrative) pour
-                cibler une seule couche juridique.
-              </li>
-              <li>
-                <strong>Vérifier le statut de vigueur&nbsp;:</strong> chaque résultat indique
-                explicitement sa date d’entrée en vigueur et son statut à la date des faits retenue
-                (en vigueur, abrogé, version antérieure ou date non précisée).
-              </li>
-              <li>
-                <strong>Sources complémentaires&nbsp;:</strong> les réponses ministérielles
-                publiées au Journal officiel et les conventions fiscales internationales
-                apparaissent en complément sous les résultats principaux.
-              </li>
-              <li>
-                <strong>Naviguer vite&nbsp;:</strong> utilisez les flèches
-                <kbd class="kbd">↑</kbd> / <kbd class="kbd">↓</kbd> pour parcourir les résultats et
-                voir immédiatement le texte complet dans le volet de droite.
-              </li>
-            </ul>
-          </section>
-
-          <!-- 3 -->
-          <section id="lecteur" class="guide-section">
-            <h2>Lire un texte à 360°</h2>
-            <p>
-              Le lecteur rassemble tout ce dont un praticien a besoin pour analyser un article, une
-              fiche BOFiP ou une décision de justice sans ouvrir dix onglets&nbsp;:
-            </p>
-            <ul class="guide-list">
-              <li>
-                <strong>Texte&nbsp;:</strong> lecture confortable avec distinction claire entre
-                <em>En vigueur du…</em>, <em>Jusqu’au…</em> et <em>Publié le…</em>.
-              </li>
-              <li>
-                <strong>Versions&nbsp;:</strong> chronologie complète des rédactions successives et
-                comparaison ligne à ligne des ajouts (vert) et suppressions (rouge) entre deux
-                lois de finances.
-              </li>
-              <li>
-                <strong>Qui cite&nbsp;?&nbsp;:</strong> liste de tous les articles, commentaires
-                BOFiP et décisions qui renvoient vers le texte que vous lisez.
-              </li>
-              <li>
-                <strong>Notes privées&nbsp;:</strong> ajoutez vos annotations internes rattachées à
-                l’article (visibles uniquement par votre équipe autorisée).
-              </li>
-              <li>
-                <strong>Bouton «&nbsp;Citer&nbsp;»&nbsp;:</strong> copie immédiatement la référence
-                proprement formatée avec la date des faits active, prête à coller dans un e-mail ou
-                un mémoire.
-              </li>
-              <li>
-                <strong>Lien «&nbsp;Officiel&nbsp;»&nbsp;:</strong> ouvre directement la source
-                originale sur Légifrance, BOFiP ou Conseil d’État dans un nouvel onglet.
-              </li>
-            </ul>
-          </section>
-
-          <!-- 4 -->
-          <section id="synthese" class="guide-section">
-            <h2>Synthèse de preuves &amp; export A4</h2>
-            <p>
-              L’onglet <strong>Synthèse de preuves</strong> remplace avantageusement un assistant
-              conversationnel classique&nbsp;: au lieu de rédiger un texte invérifiable, il
-              rassemble un faisceau de passages officiels exacts pour répondre à votre question.
-            </p>
-            <ol class="guide-steps">
-              <li>
-                <strong>Renseignez la date des faits&nbsp;:</strong> elle est obligatoire avant de
-                lancer la collecte afin d’éviter toute erreur d’exercice.
-              </li>
-              <li>
-                <strong>Posez votre question fiscale&nbsp;:</strong> soyez précis (impôt concerné,
-                statut du contribuable, opération).
-              </li>
-              <li>
-                <strong>Lisez le contrôle de complétude&nbsp;:</strong> LégiTaxe vous indique
-                clairement si le faisceau est suffisant pour relecture juridique ou si des éléments
-                manquent encore.
-              </li>
-              <li>
-                <strong>Exportez la note&nbsp;:</strong> cliquez sur <em>Note HTML A4</em> pour
-                obtenir un document proprement mis en page prêt à imprimer ou enregistrer en PDF,
-                ou sur <em>Markdown</em> pour l’intégrer à vos outils internes.
-              </li>
-            </ol>
-            <p class="guide-muted">
-              Par mesure de discrétion, l’historique de vos questions n’est pas conservé par
-              défaut.
-            </p>
-          </section>
-
-          <!-- 5 -->
-          <section id="graphe" class="guide-section">
-            <h2>Graphe d’autorités</h2>
-            <p>
-              Depuis n’importe quel texte du lecteur, cliquez sur <strong>Graphe</strong> pour
-              visualiser l’écosystème de renvois autour d’un article ou d’une fiche BOFiP.
-            </p>
-            <ul class="guide-list">
-              <li>
-                <strong>Liens pleins&nbsp;:</strong> renvois officiels publiés par l’administration
-                ou Légifrance.
-              </li>
-              <li>
-                <strong>Liens en pointillés&nbsp;:</strong> citations repérées dans le corps du
-                texte par analyse documentaire.
-              </li>
-              <li>
-                <strong>Profondeur&nbsp;:</strong> explorez à 1, 2 ou 3 niveaux selon l’ampleur de
-                la recherche souhaitée.
-              </li>
-              <li>
-                <strong>Vue Tableau&nbsp;:</strong> basculez en un clic pour parcourir ou filtrer
-                tous les liens au clavier ou sur petit écran.
-              </li>
-            </ul>
-          </section>
-
-          <!-- 6 -->
-          <section id="dossiers" class="guide-section">
-            <h2>Dossiers clients &amp; veille fiscale</h2>
-            <p>
-              Si votre profil dispose du rôle <em>Réviseur</em> ou <em>Administrateur</em>, vous
-              pouvez centraliser vos recherches par dossier client&nbsp;:
-            </p>
-            <ul class="guide-list">
-              <li>
-                <strong>Créer et activer un dossier&nbsp;:</strong> donnez un titre, une référence
-                interne et la date des faits du dossier, puis cliquez sur
-                <em>Activer pour épingler</em>.
-              </li>
-              <li>
-                <strong>Épingler des pièces&nbsp;:</strong> depuis le lecteur d’un article ou un
-                calculateur, ajoutez la source exacte telle qu’elle existait au moment de votre
-                analyse.
-              </li>
-              <li>
-                <strong>Alerte de dérive normative&nbsp;:</strong> si un texte épinglé change ou est
-                abrogé après coup, un bandeau rouge signale immédiatement la dérive dans le dossier.
-              </li>
-              <li>
-                <strong>Exporter le dossier&nbsp;:</strong> générez en un clic une synthèse HTML
-                complète à archiver dans votre dossier permanent.
-              </li>
-              <li>
-                <strong>Veille &amp; Échéancier&nbsp;:</strong> suivez une série BOFiP (ex.
-                <em>BOI-IS-LIQ</em>), un article précis ou un mot-clé, abonnez-vous via le flux
-                d’actualités et téléchargez le calendrier fiscal 2026 au format <em>.ics</em>.
-              </li>
-            </ul>
-          </section>
-
-          <!-- 7 -->
-          <section id="outils" class="guide-section">
-            <h2>Outils fiscaux pratiques</h2>
-            <div class="manifesto compact-manifesto">
-              <div class="manifesto-item">
-                <h3>Audit de citations</h3>
-                <p>
-                  Collez le brouillon d’une consultation ou d’un courrier. LégiTaxe repère chaque
-                  référence (CGI, LPF, BOFiP, jurisprudence) et signale les textes abrogés,
-                  modifiés, ambigus ou introuvables. Le texte collé n’est jamais conservé.
-                </p>
+            <h3>Six simulateurs intégrés</h3>
+            <div class="calc-grid">
+              <div class="calc-card">
+                <div class="calc-ref">CGI, art. 197</div>
+                <h4>Impôt sur le revenu</h4>
+                <p>Barème progressif par tranches et quotient familial 2025/2026.</p>
               </div>
-              <div class="manifesto-item">
-                <h3>Opposabilité L. 80 A / L. 80 B</h3>
-                <p>
-                  Vérifiez la portée opposable de vos références BOFiP et réponses ministérielles
-                  publiées au Journal officiel à la date retenue avant d’appuyer une défense face à
-                  l’administration.
-                </p>
+              <div class="calc-card">
+                <div class="calc-ref">CGI, art. 219 I-b</div>
+                <h4>IS taux réduit PME</h4>
+                <p>Ventilation entre tranche à 15&nbsp;% et taux normal à 25&nbsp;%.</p>
               </div>
-              <div class="manifesto-item">
-                <h3>Calculateurs CGI 2025/2026</h3>
-                <p>
-                  Réalisez rapidement vos simulations avec références légales&nbsp;: impôt sur le
-                  revenu, IS taux réduit PME, franchise en base TVA, PFU contre barème progressif,
-                  comparateur Micro / EURL / SASU et délais LPF.
-                </p>
+              <div class="calc-card">
+                <div class="calc-ref">CGI, art. 293 B</div>
+                <h4>Franchise en base TVA</h4>
+                <p>Contrôle des seuils de base et majorés selon l’activité.</p>
               </div>
-              <div class="manifesto-item">
-                <h3>Modèles procéduraux &amp; ICS</h3>
-                <p>
-                  Préparez des courriers et échéances types prêts à compléter, puis ajoutez
-                  directement les délais procéduraux à votre agenda Outlook, Google ou Apple.
-                </p>
+              <div class="calc-card">
+                <div class="calc-ref">CGI, art. 200 A</div>
+                <h4>PFU contre barème</h4>
+                <p>Comparaison rapide sur dividendes et plus-values mobilières.</p>
+              </div>
+              <div class="calc-card">
+                <div class="calc-ref">CGI, art. 50-0</div>
+                <h4>Micro / EURL / SASU</h4>
+                <p>Estimation comparative de la pression fiscale et sociale globale.</p>
+              </div>
+              <div class="calc-card">
+                <div class="calc-ref">LPF</div>
+                <h4>Délais de procédure</h4>
+                <p>Calcul des échéances fiscales et délais de réclamation.</p>
               </div>
             </div>
           </section>
 
-          <!-- 8 -->
-          <section id="raccourcis" class="guide-section">
+          <!-- 9. Filterable Keyboard Shortcuts -->
+          <section id="raccourcis" class="guide-section" data-section-cat="search">
             <h2>Raccourcis clavier</h2>
-            <p>
-              Pour travailler plus vite pendant une revue de dossier ou un contrôle fiscal&nbsp;:
-            </p>
+            <div class="filter-pills shortcut-filters" role="group" aria-label="Filtrer les raccourcis par écran">
+              <button type="button" class="pill is-active" data-sc-filter="all" aria-pressed="true">Tous</button>
+              <button type="button" class="pill" data-sc-filter="global" aria-pressed="false">Partout</button>
+              <button type="button" class="pill" data-sc-filter="search" aria-pressed="false">Recherche</button>
+              <button type="button" class="pill" data-sc-filter="reader" aria-pressed="false">Lecteur</button>
+              <button type="button" class="pill" data-sc-filter="review" aria-pressed="false">Revue</button>
+            </div>
+
             <div class="guide-table-wrap">
               <table class="guide-table">
                 <thead>
@@ -392,39 +617,39 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
+                  <tr data-sc-scope="global">
                     <td><kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd></td>
-                    <td>Saut direct vers un article, un BOFiP ou un outil</td>
+                    <td>Ouvrir le saut direct vers un article, BOFiP ou outil</td>
                     <td>Partout</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="search">
                     <td><kbd class="kbd">↑</kbd> / <kbd class="kbd">↓</kbd></td>
-                    <td>Passer au résultat précédent / suivant</td>
+                    <td>Passer au résultat précédent ou suivant</td>
                     <td>Recherche</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="reader">
                     <td><kbd class="kbd">C</kbd></td>
                     <td>Copier la citation formatée avec la date des faits</td>
                     <td>Lecteur</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="reader">
                     <td><kbd class="kbd">D</kbd></td>
-                    <td>Afficher / masquer la comparaison des versions</td>
+                    <td>Basculer vers la comparaison entre versions</td>
                     <td>Lecteur</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="reader">
                     <td><kbd class="kbd">P</kbd></td>
                     <td>Épingler le texte au dossier client actif</td>
                     <td>Lecteur</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="review">
                     <td><kbd class="kbd">J</kbd> / <kbd class="kbd">K</kbd></td>
-                    <td>Élément suivant / précédent dans la file de revue</td>
+                    <td>Passer à l’élément suivant ou précédent</td>
                     <td>Revue humaine</td>
                   </tr>
-                  <tr>
+                  <tr data-sc-scope="review">
                     <td><kbd class="kbd">A</kbd> / <kbd class="kbd">R</kbd> / <kbd class="kbd">D</kbd></td>
-                    <td>Accepter, rejeter ou reporter un renvoi</td>
+                    <td>Accepter, rejeter ou reporter une suggestion de lien</td>
                     <td>Revue humaine</td>
                   </tr>
                 </tbody>
@@ -432,31 +657,62 @@
             </div>
           </section>
 
-          <!-- 9 -->
-          <section id="confidentialite" class="guide-section">
-            <h2>Confidentialité &amp; rôle professionnel</h2>
-            <ul class="guide-list">
-              <li>
-                <strong>Dossiers privés isolés&nbsp;:</strong> vos dossiers clients, annotations
-                internes et projets de notes soumis à l’audit restent strictement cloisonnés et ne
-                sont jamais utilisés pour entraîner une intelligence artificielle.
-              </li>
-              <li>
-                <strong>Niveaux d’accès clairs&nbsp;:</strong> chaque collaborateur dispose d’un
-                rôle adapté (<em>Lecteur</em> pour rechercher et simuler, <em>Réviseur</em> pour
-                gérer dossiers et notes privées, <em>Administrateur</em> pour la gestion du
-                cabinet).
-              </li>
-              <li>
-                <strong>Aide à la décision, jamais avis automatique&nbsp;:</strong> LégiTaxe vous
-                fournit les textes officiels exacts pour appuyer votre analyse&nbsp;; la
-                qualification finale et le conseil au client restent toujours sous la
-                responsabilité du professionnel.
-              </li>
-            </ul>
+          <!-- 10. Roles & Confidentiality Matrix -->
+          <section id="roles" class="guide-section" data-section-cat="access">
+            <h2>Rôles d’accès &amp; confidentialité</h2>
+            <p>
+              Chaque collaborateur dispose d’un niveau d’accès adapté à ses fonctions. Vos dossiers
+              clients, notes internes et brouillons relus restent strictement privés et ne servent
+              jamais à entraîner une intelligence artificielle.
+            </p>
+
+            <div class="guide-table-wrap">
+              <table class="guide-table role-matrix">
+                <thead>
+                  <tr>
+                    <th scope="col">Capacité</th>
+                    <th scope="col">Lecteur</th>
+                    <th scope="col">Réviseur</th>
+                    <th scope="col">Admin</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Recherche, lecteur 360°, graphe et synthèse A4</td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                  </tr>
+                  <tr>
+                    <td>Audit de citations, opposabilité et calculateurs</td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                  </tr>
+                  <tr>
+                    <td>Dossiers clients, notes privées et alertes de veille</td>
+                    <td><span class="dash" aria-label="Non">—</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                  </tr>
+                  <tr>
+                    <td>Revue humaine des liens juridiques</td>
+                    <td><span class="dash" aria-label="Non">—</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                  </tr>
+                  <tr>
+                    <td>Suivi de santé du fonds et diagnostic avancé</td>
+                    <td><span class="dash" aria-label="Non">—</span></td>
+                    <td><span class="dash" aria-label="Non">—</span></td>
+                    <td><span class="chk" aria-label="Oui">✓</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
 
             <div class="guide-end-cta">
-              <h3>Prêt à tester votre première recherche&nbsp;?</h3>
+              <h3>Prêt à lancer votre première recherche&nbsp;?</h3>
               <p>Ouvrez l’espace de travail LégiTaxe ou revenez à la présentation générale.</p>
               <div class="cta-buttons">
                 <a href="https://app.legitaxe.com" class="btn btn-primary btn-lg">
