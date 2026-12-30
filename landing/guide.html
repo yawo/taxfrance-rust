@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Guide d’utilisation — LégiTaxe</title>
+    <meta
+      name="description"
+      content="Mode d’emploi complet de LégiTaxe pour les avocats fiscalistes, experts-comptables, juristes fiscaux et dirigeants : recherche à la date des faits, lecteur 360°, synthèse A4, dossiers clients, audit de citations et simulateurs."
+    />
+    <meta property="og:title" content="Guide d’utilisation — LégiTaxe" />
+    <meta
+      property="og:description"
+      content="Apprenez à rechercher, vérifier, comparer, citer et documenter vos dossiers fiscaux avec LégiTaxe."
+    />
+    <meta property="og:type" content="article" />
+    <meta property="og:url" content="https://legitaxe.com/guide.html" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23144B3A'/%3E%3Cpath d='M9 23V9h3v11h7v3H9zm10-14h4v3h-4v-3zm0 5h4v9h-4v-9z' fill='%23F6F3EC'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <a href="#main" class="sr-only">Aller au contenu principal</a>
+
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="./index.html" class="brand" aria-label="LégiTaxe — Retour à l’accueil">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 32 32" fill="none">
+              <path d="M8 24V8h3.6v12.4H19V24H8zm12-16h4v3.4h-4V8zm0 5.4h4V24h-4V13.4z" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-name">LégiTaxe</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Navigation">
+          <a href="./index.html#pour-qui">Pour qui</a>
+          <a href="./index.html#sources">Sources</a>
+          <a href="./index.html#usages">Usages</a>
+          <a href="./guide.html" aria-current="page" class="nav-active">Guide</a>
+          <a href="./index.html#faq">Questions</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            id="theme-toggle"
+            type="button"
+            class="btn btn-ghost"
+            aria-pressed="false"
+            aria-label="Basculer entre le thème clair Vélin et le thème sombre Ardoise"
+          >
+            <span id="theme-label">Ardoise</span>
+          </button>
+          <a href="https://app.legitaxe.com" class="btn btn-primary">
+            Accéder
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Guide Header -->
+      <section class="guide-hero">
+        <div class="container">
+          <h1 class="guide-title">Guide d’utilisation LégiTaxe.</h1>
+          <p class="guide-lead">
+            Tout ce qu’il faut pour prendre en main l’espace de travail en cinq minutes : rechercher
+            au bon exercice, lire un texte avec ses renvois, préparer une note client A4, auditer un
+            brouillon et suivre vos dossiers.
+          </p>
+        </div>
+      </section>
+
+      <!-- Two-column Manual -->
+      <div class="container guide-layout">
+        <aside class="guide-toc" aria-label="Sommaire du guide">
+          <div class="toc-title">Sommaire</div>
+          <ol>
+            <li><a href="#premiers-pas">Premiers pas</a></li>
+            <li><a href="#rechercher">Bien rechercher</a></li>
+            <li><a href="#lecteur">Lire un texte à 360°</a></li>
+            <li><a href="#synthese">Synthèse &amp; note A4</a></li>
+            <li><a href="#graphe">Graphe d’autorités</a></li>
+            <li><a href="#dossiers">Dossiers clients &amp; veille</a></li>
+            <li><a href="#outils">Outils fiscaux pratiques</a></li>
+            <li><a href="#raccourcis">Raccourcis clavier</a></li>
+            <li><a href="#confidentialite">Confidentialité &amp; rôle</a></li>
+          </ol>
+          <div class="toc-cta">
+            <a href="https://app.legitaxe.com" class="btn btn-primary btn-full">
+              Ouvrir LégiTaxe
+            </a>
+          </div>
+        </aside>
+
+        <article class="guide-article">
+          <!-- 1 -->
+          <section id="premiers-pas" class="guide-section">
+            <h2>Premiers pas</h2>
+            <p>
+              Connectez-vous sur <a href="https://app.legitaxe.com">app.legitaxe.com</a> avec votre
+              compte autorisé. L’interface s’organise en une barre supérieure permanente et un menu
+              latéral regroupé par métier&nbsp;:
+            </p>
+            <ul class="guide-list">
+              <li>
+                <strong>Recherche&nbsp;:</strong> recherche principale et lecteur 360°, synthèse de
+                preuves, graphe d’autorités.
+              </li>
+              <li>
+                <strong>Dossiers &amp; Veille&nbsp;:</strong> dossiers clients avec alertes de
+                changement, veille fiscale et échéancier, notes privées du cabinet (visibles selon
+                votre rôle).
+              </li>
+              <li>
+                <strong>Outils fiscaux&nbsp;:</strong> audit de citations sur brouillon, contrôle
+                d’opposabilité L. 80 A / L. 80 B, calculateurs CGI 2025/2026 et modèles de
+                courriers.
+              </li>
+              <li>
+                <strong>Administration&nbsp;:</strong> réservé aux réviseurs et administrateurs pour
+                contrôler la qualité des renvois et l’état du fonds documentaire.
+              </li>
+            </ul>
+
+            <div class="tip-box">
+              <strong>Réflexe n°&nbsp;1 — Réglez la «&nbsp;Date des faits&nbsp;» dès l’ouverture.</strong>
+              <p>
+                Dans la barre du haut, choisissez la date de l’opération, de l’acte ou de l’exercice
+                contrôlé (raccourcis <em>Aujourd’hui</em> ou <em>2025-06-01</em>). Cette date vous
+                suit partout&nbsp;: recherche, lecteur, synthèse de preuves et graphe.
+              </p>
+            </div>
+          </section>
+
+          <!-- 2 -->
+          <section id="rechercher" class="guide-section">
+            <h2>Bien rechercher</h2>
+            <p>
+              Vous pouvez interroger LégiTaxe en langage naturel, par référence exacte ou grâce au
+              saut rapide <kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd>
+              (<kbd class="kbd">⌘</kbd> + <kbd class="kbd">K</kbd> sur Mac).
+            </p>
+
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Vous cherchez</th>
+                    <th scope="col">Exemple à saisir</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Une notion ou une règle</td>
+                    <td>«&nbsp;taux réduit IS PME conditions capital&nbsp;»</td>
+                  </tr>
+                  <tr>
+                    <td>Un article de code</td>
+                    <td>«&nbsp;CGI 197&nbsp;» ou «&nbsp;L. 80 A&nbsp;» dans <kbd class="kbd">Ctrl+K</kbd></td>
+                  </tr>
+                  <tr>
+                    <td>Une doctrine administrative</td>
+                    <td>«&nbsp;BOI-IS-LIQ-20-10&nbsp;» ou «&nbsp;opposabilité BOFiP L. 80 A&nbsp;»</td>
+                  </tr>
+                  <tr>
+                    <td>Un sujet de contentieux</td>
+                    <td>«&nbsp;droit de reprise prescription insuffisance&nbsp;»</td>
+                  </tr>
+                  <tr>
+                    <td>Une règle de TVA ou patrimoniale</td>
+                    <td>«&nbsp;TVA déduction immobilisations&nbsp;» ou «&nbsp;plus-values immobilières abattement&nbsp;»</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Affiner les résultats</h3>
+            <ul class="guide-list">
+              <li>
+                <strong>Filtrer par nature de source&nbsp;:</strong> cliquez sur les filtres
+                <span class="badge badge-legi">LEGI</span> (loi),
+                <span class="badge badge-bofip">BOFiP</span> (doctrine) ou
+                <span class="badge badge-jade">JADE</span> (jurisprudence administrative) pour
+                cibler une seule couche juridique.
+              </li>
+              <li>
+                <strong>Vérifier le statut de vigueur&nbsp;:</strong> chaque résultat indique
+                explicitement sa date d’entrée en vigueur et son statut à la date des faits retenue
+                (en vigueur, abrogé, version antérieure ou date non précisée).
+              </li>
+              <li>
+                <strong>Sources complémentaires&nbsp;:</strong> les réponses ministérielles
+                publiées au Journal officiel et les conventions fiscales internationales
+                apparaissent en complément sous les résultats principaux.
+              </li>
+              <li>
+                <strong>Naviguer vite&nbsp;:</strong> utilisez les flèches
+                <kbd class="kbd">↑</kbd> / <kbd class="kbd">↓</kbd> pour parcourir les résultats et
+                voir immédiatement le texte complet dans le volet de droite.
+              </li>
+            </ul>
+          </section>
+
+          <!-- 3 -->
+          <section id="lecteur" class="guide-section">
+            <h2>Lire un texte à 360°</h2>
+            <p>
+              Le lecteur rassemble tout ce dont un praticien a besoin pour analyser un article, une
+              fiche BOFiP ou une décision de justice sans ouvrir dix onglets&nbsp;:
+            </p>
+            <ul class="guide-list">
+              <li>
+                <strong>Texte&nbsp;:</strong> lecture confortable avec distinction claire entre
+                <em>En vigueur du…</em>, <em>Jusqu’au…</em> et <em>Publié le…</em>.
+              </li>
+              <li>
+                <strong>Versions&nbsp;:</strong> chronologie complète des rédactions successives et
+                comparaison ligne à ligne des ajouts (vert) et suppressions (rouge) entre deux
+                lois de finances.
+              </li>
+              <li>
+                <strong>Qui cite&nbsp;?&nbsp;:</strong> liste de tous les articles, commentaires
+                BOFiP et décisions qui renvoient vers le texte que vous lisez.
+              </li>
+              <li>
+                <strong>Notes privées&nbsp;:</strong> ajoutez vos annotations internes rattachées à
+                l’article (visibles uniquement par votre équipe autorisée).
+              </li>
+              <li>
+                <strong>Bouton «&nbsp;Citer&nbsp;»&nbsp;:</strong> copie immédiatement la référence
+                proprement formatée avec la date des faits active, prête à coller dans un e-mail ou
+                un mémoire.
+              </li>
+              <li>
+                <strong>Lien «&nbsp;Officiel&nbsp;»&nbsp;:</strong> ouvre directement la source
+                originale sur Légifrance, BOFiP ou Conseil d’État dans un nouvel onglet.
+              </li>
+            </ul>
+          </section>
+
+          <!-- 4 -->
+          <section id="synthese" class="guide-section">
+            <h2>Synthèse de preuves &amp; export A4</h2>
+            <p>
+              L’onglet <strong>Synthèse de preuves</strong> remplace avantageusement un assistant
+              conversationnel classique&nbsp;: au lieu de rédiger un texte invérifiable, il
+              rassemble un faisceau de passages officiels exacts pour répondre à votre question.
+            </p>
+            <ol class="guide-steps">
+              <li>
+                <strong>Renseignez la date des faits&nbsp;:</strong> elle est obligatoire avant de
+                lancer la collecte afin d’éviter toute erreur d’exercice.
+              </li>
+              <li>
+                <strong>Posez votre question fiscale&nbsp;:</strong> soyez précis (impôt concerné,
+                statut du contribuable, opération).
+              </li>
+              <li>
+                <strong>Lisez le contrôle de complétude&nbsp;:</strong> LégiTaxe vous indique
+                clairement si le faisceau est suffisant pour relecture juridique ou si des éléments
+                manquent encore.
+              </li>
+              <li>
+                <strong>Exportez la note&nbsp;:</strong> cliquez sur <em>Note HTML A4</em> pour
+                obtenir un document proprement mis en page prêt à imprimer ou enregistrer en PDF,
+                ou sur <em>Markdown</em> pour l’intégrer à vos outils internes.
+              </li>
+            </ol>
+            <p class="guide-muted">
+              Par mesure de discrétion, l’historique de vos questions n’est pas conservé par
+              défaut.
+            </p>
+          </section>
+
+          <!-- 5 -->
+          <section id="graphe" class="guide-section">
+            <h2>Graphe d’autorités</h2>
+            <p>
+              Depuis n’importe quel texte du lecteur, cliquez sur <strong>Graphe</strong> pour
+              visualiser l’écosystème de renvois autour d’un article ou d’une fiche BOFiP.
+            </p>
+            <ul class="guide-list">
+              <li>
+                <strong>Liens pleins&nbsp;:</strong> renvois officiels publiés par l’administration
+                ou Légifrance.
+              </li>
+              <li>
+                <strong>Liens en pointillés&nbsp;:</strong> citations repérées dans le corps du
+                texte par analyse documentaire.
+              </li>
+              <li>
+                <strong>Profondeur&nbsp;:</strong> explorez à 1, 2 ou 3 niveaux selon l’ampleur de
+                la recherche souhaitée.
+              </li>
+              <li>
+                <strong>Vue Tableau&nbsp;:</strong> basculez en un clic pour parcourir ou filtrer
+                tous les liens au clavier ou sur petit écran.
+              </li>
+            </ul>
+          </section>
+
+          <!-- 6 -->
+          <section id="dossiers" class="guide-section">
+            <h2>Dossiers clients &amp; veille fiscale</h2>
+            <p>
+              Si votre profil dispose du rôle <em>Réviseur</em> ou <em>Administrateur</em>, vous
+              pouvez centraliser vos recherches par dossier client&nbsp;:
+            </p>
+            <ul class="guide-list">
+              <li>
+                <strong>Créer et activer un dossier&nbsp;:</strong> donnez un titre, une référence
+                interne et la date des faits du dossier, puis cliquez sur
+                <em>Activer pour épingler</em>.
+              </li>
+              <li>
+                <strong>Épingler des pièces&nbsp;:</strong> depuis le lecteur d’un article ou un
+                calculateur, ajoutez la source exacte telle qu’elle existait au moment de votre
+                analyse.
+              </li>
+              <li>
+                <strong>Alerte de dérive normative&nbsp;:</strong> si un texte épinglé change ou est
+                abrogé après coup, un bandeau rouge signale immédiatement la dérive dans le dossier.
+              </li>
+              <li>
+                <strong>Exporter le dossier&nbsp;:</strong> générez en un clic une synthèse HTML
+                complète à archiver dans votre dossier permanent.
+              </li>
+              <li>
+                <strong>Veille &amp; Échéancier&nbsp;:</strong> suivez une série BOFiP (ex.
+                <em>BOI-IS-LIQ</em>), un article précis ou un mot-clé, abonnez-vous via le flux
+                d’actualités et téléchargez le calendrier fiscal 2026 au format <em>.ics</em>.
+              </li>
+            </ul>
+          </section>
+
+          <!-- 7 -->
+          <section id="outils" class="guide-section">
+            <h2>Outils fiscaux pratiques</h2>
+            <div class="manifesto compact-manifesto">
+              <div class="manifesto-item">
+                <h3>Audit de citations</h3>
+                <p>
+                  Collez le brouillon d’une consultation ou d’un courrier. LégiTaxe repère chaque
+                  référence (CGI, LPF, BOFiP, jurisprudence) et signale les textes abrogés,
+                  modifiés, ambigus ou introuvables. Le texte collé n’est jamais conservé.
+                </p>
+              </div>
+              <div class="manifesto-item">
+                <h3>Opposabilité L. 80 A / L. 80 B</h3>
+                <p>
+                  Vérifiez la portée opposable de vos références BOFiP et réponses ministérielles
+                  publiées au Journal officiel à la date retenue avant d’appuyer une défense face à
+                  l’administration.
+                </p>
+              </div>
+              <div class="manifesto-item">
+                <h3>Calculateurs CGI 2025/2026</h3>
+                <p>
+                  Réalisez rapidement vos simulations avec références légales&nbsp;: impôt sur le
+                  revenu, IS taux réduit PME, franchise en base TVA, PFU contre barème progressif,
+                  comparateur Micro / EURL / SASU et délais LPF.
+                </p>
+              </div>
+              <div class="manifesto-item">
+                <h3>Modèles procéduraux &amp; ICS</h3>
+                <p>
+                  Préparez des courriers et échéances types prêts à compléter, puis ajoutez
+                  directement les délais procéduraux à votre agenda Outlook, Google ou Apple.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8 -->
+          <section id="raccourcis" class="guide-section">
+            <h2>Raccourcis clavier</h2>
+            <p>
+              Pour travailler plus vite pendant une revue de dossier ou un contrôle fiscal&nbsp;:
+            </p>
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Touche</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Écran</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd></td>
+                    <td>Saut direct vers un article, un BOFiP ou un outil</td>
+                    <td>Partout</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">↑</kbd> / <kbd class="kbd">↓</kbd></td>
+                    <td>Passer au résultat précédent / suivant</td>
+                    <td>Recherche</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">C</kbd></td>
+                    <td>Copier la citation formatée avec la date des faits</td>
+                    <td>Lecteur</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">D</kbd></td>
+                    <td>Afficher / masquer la comparaison des versions</td>
+                    <td>Lecteur</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">P</kbd></td>
+                    <td>Épingler le texte au dossier client actif</td>
+                    <td>Lecteur</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">J</kbd> / <kbd class="kbd">K</kbd></td>
+                    <td>Élément suivant / précédent dans la file de revue</td>
+                    <td>Revue humaine</td>
+                  </tr>
+                  <tr>
+                    <td><kbd class="kbd">A</kbd> / <kbd class="kbd">R</kbd> / <kbd class="kbd">D</kbd></td>
+                    <td>Accepter, rejeter ou reporter un renvoi</td>
+                    <td>Revue humaine</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 9 -->
+          <section id="confidentialite" class="guide-section">
+            <h2>Confidentialité &amp; rôle professionnel</h2>
+            <ul class="guide-list">
+              <li>
+                <strong>Dossiers privés isolés&nbsp;:</strong> vos dossiers clients, annotations
+                internes et projets de notes soumis à l’audit restent strictement cloisonnés et ne
+                sont jamais utilisés pour entraîner une intelligence artificielle.
+              </li>
+              <li>
+                <strong>Niveaux d’accès clairs&nbsp;:</strong> chaque collaborateur dispose d’un
+                rôle adapté (<em>Lecteur</em> pour rechercher et simuler, <em>Réviseur</em> pour
+                gérer dossiers et notes privées, <em>Administrateur</em> pour la gestion du
+                cabinet).
+              </li>
+              <li>
+                <strong>Aide à la décision, jamais avis automatique&nbsp;:</strong> LégiTaxe vous
+                fournit les textes officiels exacts pour appuyer votre analyse&nbsp;; la
+                qualification finale et le conseil au client restent toujours sous la
+                responsabilité du professionnel.
+              </li>
+            </ul>
+
+            <div class="guide-end-cta">
+              <h3>Prêt à tester votre première recherche&nbsp;?</h3>
+              <p>Ouvrez l’espace de travail LégiTaxe ou revenez à la présentation générale.</p>
+              <div class="cta-buttons">
+                <a href="https://app.legitaxe.com" class="btn btn-primary btn-lg">
+                  Ouvrir LégiTaxe
+                </a>
+                <a href="./index.html" class="btn btn-secondary btn-lg">
+                  Retour à l’accueil
+                </a>
+              </div>
+            </div>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>
+          <strong>LégiTaxe</strong> · Recherche et sécurisation en droit fiscal français · Aucun
+          cookie publicitaire.
+        </span>
+        <div class="footer-links">
+          <a href="https://app.legitaxe.com">Accéder à l’application</a>
+          <a href="./index.html">Accueil</a>
+          <a href="./guide.html">Guide</a>
+          <a href="./index.html#faq">Questions</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
