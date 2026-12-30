@@ -328,16 +328,38 @@ async fn index_serves_source_inspector_page() {
     let (_dir, store) = seeded_store();
     let app = router(AppState::new(store));
     let response = app
+        .clone()
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(csp.contains("default-src 'self'"));
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let html = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(html.contains("Frenchadmin"));
-    assert!(html.contains("/api/v1/search"));
-    assert!(html.contains("citation.start_byte"));
-    assert!(html.contains("valid_from"));
+    assert!(html.contains("LégiTaxe") || html.contains("Frenchadmin"));
+
+    // Legacy single-file inspector remains available at /legacy.
+    let legacy = app
+        .oneshot(
+            Request::builder()
+                .uri("/legacy")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), StatusCode::OK);
+    let lbytes = legacy.into_body().collect().await.unwrap().to_bytes();
+    let lhtml = String::from_utf8(lbytes.to_vec()).unwrap();
+    assert!(lhtml.contains("Frenchadmin"));
+    assert!(lhtml.contains("/api/v1/search"));
+    assert!(lhtml.contains("citation.start_byte"));
+    assert!(lhtml.contains("valid_from"));
 }
 
 #[tokio::test]

@@ -32,6 +32,7 @@ pub mod mcp;
 pub mod routes_dossiers;
 pub mod routes_practitioner;
 pub mod routes_v1;
+pub mod spa;
 pub mod store;
 pub mod vertex_embed;
 
@@ -112,6 +113,7 @@ pub struct AppState {
     auth_token: Option<Arc<str>>,
     rbac: RbacTokens,
     iap: Option<iap::IapVerifier>,
+    web_dist: Option<Arc<std::path::PathBuf>>,
 }
 
 impl AppState {
@@ -133,6 +135,7 @@ impl AppState {
             auth_token: auth_token.map(Arc::from),
             rbac: RbacTokens::default(),
             iap: None,
+            web_dist: spa::resolve_web_dist().map(Arc::new),
         }
     }
 
@@ -173,6 +176,7 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/legacy", get(legacy_index))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(routes_v1::metrics))
@@ -326,6 +330,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/dossiers/{dossier_id}/export",
             post(routes_dossiers::export_dossier),
         )
+        .fallback(spa_fallback)
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state)
 }
@@ -525,8 +530,26 @@ pub async fn serve_app_store(
     .await
 }
 
-async fn index() -> Html<&'static str> {
+async fn index(State(state): State<AppState>, uri: axum::http::Uri) -> Response {
+    spa::serve_spa(
+        state.web_dist.as_deref().map(|p| p.as_path()),
+        uri,
+        INDEX_HTML,
+    )
+    .await
+}
+
+async fn legacy_index() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn spa_fallback(State(state): State<AppState>, uri: axum::http::Uri) -> Response {
+    spa::serve_spa(
+        state.web_dist.as_deref().map(|p| p.as_path()),
+        uri,
+        INDEX_HTML,
+    )
+    .await
 }
 
 async fn auth_me(

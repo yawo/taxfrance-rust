@@ -10,3 +10,5 @@ state/
 
 # Local build output
 target/
+web/node_modules/
+web/dist/
