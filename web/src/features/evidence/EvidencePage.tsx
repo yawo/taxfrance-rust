@@ -210,7 +210,7 @@ export function EvidencePage() {
                       >
                         {idx + 1}
                       </span>
-                      <CorpusBadge corpus={hit.document.corpus} compact ftsOnly={hit.document.corpus === 'jade'} />
+                      <CorpusBadge corpus={hit.document.corpus} compact />
                       <ApplicabilityBadge applicability={hit.applicability} factsDate={factsDate} />
                       <CopyIdButton value={hit.document.source_id} />
                     </div>
@@ -227,10 +227,14 @@ export function EvidencePage() {
                   </div>
                   <h3 className="mt-2 text-[14px] font-semibold">{hit.document.title || hit.document.source_id}</h3>
                   <blockquote
-                    className="mt-2 border-l-2 pl-3 font-serif-legal text-[15px] leading-relaxed"
-                    style={{ borderColor: 'var(--accent)', color: 'var(--ink-secondary)' }}
+                    className="mt-2 rounded-[var(--radius-sm)] border px-3.5 py-2.5 font-serif-legal text-[15px] leading-relaxed"
+                    style={{
+                      borderColor: 'var(--line-subtle)',
+                      backgroundColor: 'var(--surface-subtle)',
+                      color: 'var(--ink-secondary)',
+                    }}
                   >
-                    {hit.citation.quote}
+                    «&nbsp;{hit.citation.quote}&nbsp;»
                   </blockquote>
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
                     <DateLabel label="En vigueur du" date={hit.version.valid_from} />

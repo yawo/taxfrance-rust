@@ -19,7 +19,7 @@ spec:
           timeoutSeconds: 21600
           containers:
             - name: frenchadmin
-              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:1a22018
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:7cf8e06
               args:
                 - embed
                 - --embed-provider
@@ -33,9 +33,9 @@ spec:
                 - --space-id
                 - vertex-gemini-embedding-001-1024
                 - --batch-size
-                - "64"
+                - "16"
                 - --concurrency
-                - "6"
+                - "16"
                 - --activate
                 - --json
               env:

@@ -99,6 +99,11 @@
     height: 100%;
   }
 
+  ::selection {
+    background: var(--highlight);
+    color: var(--highlight-ink);
+  }
+
   body {
     margin: 0;
     background: var(--bg);
@@ -106,8 +111,18 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
+    caret-color: var(--accent);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  a {
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
   }
 
   :focus-visible {
@@ -131,6 +146,7 @@
 .font-serif-legal {
   font-family: var(--font-serif);
   font-optical-sizing: auto;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 .font-mono-id {

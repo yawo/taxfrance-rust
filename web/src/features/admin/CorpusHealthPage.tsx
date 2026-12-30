@@ -48,11 +48,11 @@ export function CorpusHealthPage() {
 
         <div
           className="flex items-start gap-2.5 rounded-[var(--radius-md)] border px-3.5 py-2.5 text-[12.5px]"
-          style={{ borderColor: 'var(--warn)', backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
+          style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
         >
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            En production GCP (<span className="font-mono-id">us-west1</span>), les requêtes de recherche sont vectorisées par <strong>Vertex AI <span className="font-mono-id">gemini-embedding-001</span></strong> (1024 dims). Le corpus JADE fonctionne en <strong>FTS lexical uniquement</strong> pour rester dans le budget <span className="font-mono-id">db-g1-small</span>.
+            En production GCP (<span className="font-mono-id">us-west1</span>, <span className="font-mono-id">db-custom-2-8192</span> · 8&nbsp;Gio RAM), les requêtes sont vectorisées par <strong>Vertex AI <span className="font-mono-id">gemini-embedding-001</span></strong> (1024 dims). Les <strong>3 corpus cœur (LEGI, BOFiP et JADE)</strong> sont intégralement vectorisés en hybride GIN + HNSW.
           </span>
         </div>
 
@@ -65,7 +65,7 @@ export function CorpusHealthPage() {
             {corporaQuery.data?.map((c) => (
               <Card key={c.corpus} className="p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <CorpusBadge corpus={c.corpus} ftsOnly={c.corpus === 'jade'} />
+                  <CorpusBadge corpus={c.corpus} />
                   <StatusPill
                     label={c.documents > 0 ? 'Ingéré' : 'Non ingéré'}
                     tone={c.documents > 0 ? 'ok' : 'warn'}

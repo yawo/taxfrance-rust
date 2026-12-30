@@ -19,7 +19,7 @@ spec:
           timeoutSeconds: 21600
           containers:
             - name: frenchadmin
-              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:1a22018
+              image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:7cf8e06
               command:
                 - bash
                 - -euo
@@ -186,8 +186,8 @@ spec:
                       --vertex-location "${FRENCHADMIN_VERTEX_LOCATION:-us-west1}" \
                       --vertex-model "${FRENCHADMIN_VERTEX_MODEL:-gemini-embedding-001}" \
                       --space-id "${FRENCHADMIN_SPACE_ID:-vertex-gemini-embedding-001-1024}" \
-                      --batch-size 64 \
-                      --concurrency 4 \
+                      --batch-size 16 \
+                      --concurrency 8 \
                       --activate \
                       --json
                   fi

@@ -62,25 +62,14 @@ export function HomePage() {
       <div className="mx-auto max-w-5xl px-5 py-7 md:py-10">
         {/* Editorial Hero */}
         <div className="mx-auto max-w-3xl text-center">
-          <div
-            className="mb-4 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11.5px] font-medium"
-            style={{
-              borderColor: 'var(--line)',
-              backgroundColor: 'var(--surface)',
-              color: 'var(--ink-secondary)',
-            }}
-          >
-            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: 'var(--ok)' }} />
-            Sources officielles françaises · Open Licence 2.0 · Zéro génération LLM distante
-          </div>
           <h1
-            className="font-serif-legal text-[36px] leading-[1.12] font-semibold tracking-tight md:text-[46px]"
+            className="font-serif-legal text-[38px] leading-[1.08] font-medium tracking-[-0.025em] md:text-[50px]"
             style={{ color: 'var(--ink)' }}
           >
             Précision de la doctrine, clarté d’une édition juridique.
           </h1>
-          <p className="mx-auto mt-3 max-w-2xl text-[15px]" style={{ color: 'var(--ink-muted)' }}>
-            Recherche hybride, lecteur 360°, graphe d’autorités et audit d’opposabilité sur{' '}
+          <p className="mx-auto mt-3.5 max-w-2xl text-[15px]" style={{ color: 'var(--ink-muted)' }}>
+            Recherche hybride (GIN + vecteurs 1024-dim), lecteur 360°, graphe d’autorités et audit d’opposabilité sur{' '}
             <span className="font-medium tabular-nums" style={{ color: 'var(--ink)' }}>
               {formatInt(totalCore + totalExt)}
             </span>{' '}
@@ -193,7 +182,7 @@ export function HomePage() {
             { corpus: 'jade', documents: 61011, chunks: 302135 },
           ]).map((c) => (
             <Card key={c.corpus} className="p-3.5">
-              <CorpusBadge corpus={c.corpus} compact ftsOnly={c.corpus === 'jade'} />
+              <CorpusBadge corpus={c.corpus} compact />
               <div className="mt-2 font-mono-id text-[20px] font-semibold" style={{ color: 'var(--ink)' }}>
                 {formatInt(c.documents)}
               </div>
@@ -304,8 +293,8 @@ export function HomePage() {
         </div>
 
         <p className="mt-10 text-center text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-          {formatInt(totalChunks)} segments indexés · {formatInt(1239202)} liens de graphe · Runtime Rust local-first ·{' '}
-          <span className="font-mono-id">schema v6</span>
+          {formatInt(totalChunks)} segments indexés · {formatInt(397876)} vecteurs actifs · {formatInt(1239202)} liens de graphe ·{' '}
+          Open Licence 2.0 · Zéro LLM génératif distant
         </p>
       </div>
     </div>

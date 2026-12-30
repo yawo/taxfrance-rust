@@ -21,7 +21,7 @@ import { formatInt } from '../../lib/format';
 const CORPUS_CHIPS = [
   { id: 'legi', label: 'LEGI' },
   { id: 'bofip', label: 'BOFiP' },
-  { id: 'jade', label: 'JADE · FTS' },
+  { id: 'jade', label: 'JADE' },
 ];
 
 export function SearchPage() {
@@ -267,11 +267,7 @@ export function SearchPage() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <CorpusBadge
-                            corpus={hit.document.corpus}
-                            compact
-                            ftsOnly={hit.document.corpus === 'jade'}
-                          />
+                          <CorpusBadge corpus={hit.document.corpus} compact />
                           <ApplicabilityBadge
                             applicability={hit.applicability}
                             factsDate={data.facts_date}

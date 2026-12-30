@@ -182,10 +182,10 @@ export function ReviewQueuePage() {
               </dl>
               {active.context && (
                 <blockquote
-                  className="rounded border-l-2 px-3 py-2 font-serif-legal text-[14.5px] leading-relaxed"
-                  style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--bg)' }}
+                  className="rounded-[var(--radius-sm)] border px-3.5 py-2.5 font-serif-legal text-[14.5px] leading-relaxed"
+                  style={{ borderColor: 'var(--line)', backgroundColor: 'var(--bg)' }}
                 >
-                  {active.context}
+                  «&nbsp;{active.context}&nbsp;»
                 </blockquote>
               )}
               {Array.isArray(active.candidates) && active.candidates.length > 0 && (

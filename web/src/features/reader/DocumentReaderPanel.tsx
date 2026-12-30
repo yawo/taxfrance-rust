@@ -217,7 +217,7 @@ export function DocumentReaderPanel({
                 Retour
               </Button>
             )}
-            <CorpusBadge corpus={corpus} ftsOnly={corpus === 'jade'} />
+            <CorpusBadge corpus={corpus} />
             <CopyIdButton value={sourceId} />
             {isExt && ext?.opposable_l80a && <StatusPill label="Opposable L. 80 A (JO)" tone="ok" />}
             {!isExt && latestVer?.status && (
