@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>LégiTaxe — Recherche fiscale française, prouvée à la date des faits</title>
+    <title>LégiTaxe — La recherche fiscale française, exacte à la date de vos faits</title>
     <meta
       name="description"
-      content="LégiTaxe est un atelier de recherche en droit fiscal français : 111 949 textes officiels (LEGI, BOFiP-Impôts, JADE, réponses ministérielles, conventions fiscales), 397 876 vecteurs hybrides 1024-dim, 1 239 202 liens juridiques et zéro génération LLM distante."
+      content="LégiTaxe aide les avocats fiscalistes, experts-comptables, juristes fiscaux et dirigeants à retrouver la loi, la doctrine BOFiP, la jurisprudence et les réponses ministérielles opposables exactement telles qu’elles s’appliquaient à la date de l’exercice étudié."
     />
-    <meta property="og:title" content="LégiTaxe — Droit fiscal français" />
+    <meta property="og:title" content="LégiTaxe — Recherche et sécurisation en droit fiscal français" />
     <meta
       property="og:description"
-      content="111 949 textes officiels intégralement vectorisés (397 876 vecteurs actifs), graphe d’autorités de 1 239 202 liens et zéro hallucination générative."
+      content="111 949 textes officiels français (CGI, BOFiP, Conseil d’État, réponses ministérielles, conventions fiscales). Zéro texte inventé, filtrage à la date des faits."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://legitaxe.com/" />
@@ -38,11 +38,11 @@
         </a>
 
         <nav class="site-nav" aria-label="Navigation">
-          <a href="#corpus">Corpus</a>
+          <a href="#pour-qui">Pour qui</a>
+          <a href="#sources">Sources</a>
+          <a href="#usages">Usages</a>
           <a href="#garanties">Garanties</a>
-          <a href="#parcours">Parcours</a>
-          <a href="#architecture">Architecture</a>
-          <a href="#transparence">Limites</a>
+          <a href="#faq">Questions</a>
         </nav>
 
         <div class="header-actions">
@@ -56,7 +56,7 @@
             <span id="theme-label">Ardoise</span>
           </button>
           <a href="https://app.legitaxe.com" class="btn btn-primary">
-            Ouvrir
+            Accéder
           </a>
         </div>
       </div>
@@ -64,75 +64,75 @@
 
     <main id="main">
       <!-- Hero -->
-      <section id="top" class="hero paper-rule">
+      <section id="top" class="hero">
         <div class="container hero-grid">
           <div>
             <h1 class="hero-title">
-              La recherche fiscale française, <em>prouvée</em> à la date des faits.
+              La recherche fiscale française, <em>exacte</em> à la date de vos faits.
             </h1>
             <p class="hero-lead">
-              Un atelier conçu pour les avocats fiscalistes, directions fiscales et
-              experts-comptables. Chaque extrait renvoie à sa source officielle, sa version exacte
-              et son empreinte SHA-256 — sans modèle génératif distant.
+              Conçu pour les avocats fiscalistes, experts-comptables, juristes d’entreprise et
+              dirigeants. Retrouvez la loi, la doctrine BOFiP, la jurisprudence et les réponses
+              ministérielles opposables exactement telles qu’elles s’appliquaient l’année de
+              l’exercice étudié.
             </p>
             <div class="hero-cta">
               <a href="https://app.legitaxe.com" class="btn btn-primary btn-lg">
-                Accéder à app.legitaxe.com
+                Ouvrir mon espace LégiTaxe
               </a>
-              <a href="#architecture" class="btn btn-secondary btn-lg">
-                Explorer l’architecture
+              <a href="#usages" class="btn btn-secondary btn-lg">
+                Découvrir les usages
               </a>
             </div>
             <div class="hero-colophon">
-              <span>Open Licence 2.0 (DILA &amp; DGFiP)</span>
-              <span>Google SSO (IAP)</span>
-              <span>Zéro cookie · Zéro traceur</span>
+              <span>Sources officielles françaises</span>
+              <span>Zéro référence inventée</span>
+              <span>Confidentialité des dossiers clients</span>
             </div>
           </div>
 
           <!-- Interactive Legal Folio Preview -->
-          <aside class="folio" aria-label="Aperçu interactif du lecteur LégiTaxe">
+          <aside class="folio" aria-label="Aperçu interactif d’une fiche fiscale LégiTaxe">
             <div class="folio-top">
-              <span class="folio-top-label">Lecteur 360°</span>
-              <div class="date-switch" role="group" aria-label="Choisir la date des faits">
+              <span class="folio-top-label">Exemple de fiche juridique</span>
+              <div class="date-switch" role="group" aria-label="Choisir l’exercice">
                 <button type="button" data-date-choice="d2025" class="is-active" aria-pressed="true">
-                  2025-06-01
+                  Ex. 2025
                 </button>
                 <button type="button" data-date-choice="d2026" aria-pressed="false">
-                  2026-01-15
+                  Ex. 2026
                 </button>
               </div>
             </div>
 
-            <div class="folio-tabs" role="tablist" aria-label="Exemples de sources officielles">
+            <div class="folio-tabs" role="tablist" aria-label="Exemples de sources fiscales">
               <button type="button" role="tab" class="folio-tab is-active" data-folio-tab="legi" aria-selected="true">
-                LEGI
+                Loi (CGI)
               </button>
               <button type="button" role="tab" class="folio-tab" data-folio-tab="bofip" aria-selected="false">
                 BOFiP
               </button>
               <button type="button" role="tab" class="folio-tab" data-folio-tab="jade" aria-selected="false">
-                JADE
+                Jurisprudence
               </button>
               <button type="button" role="tab" class="folio-tab" data-folio-tab="rm" aria-selected="false">
-                RM · L. 80 A
+                Réponse min.
               </button>
             </div>
 
             <div class="folio-body" data-folio-panel="legi">
               <div class="folio-head">
-                <span class="badge badge-legi">LEGI</span>
+                <span class="badge badge-legi">CGI · Loi</span>
                 <span
                   class="badge tone-ok"
                   data-date-status
-                  data-status-d2025="En vigueur au 01/06/2025"
+                  data-status-d2025="Applicable au 01/06/2025"
                   data-tone-d2025="ok"
-                  data-status-d2026="Vérifier version LFI 2026"
+                  data-status-d2026="Vérifier l’évolution LFI 2026"
                   data-tone-d2026="warn"
                 >
-                  En vigueur au 01/06/2025
+                  Applicable au 01/06/2025
                 </span>
-                <span class="mono badge tone-neutral">LEGIARTI000006304057</span>
               </div>
               <h2 class="folio-title">Code général des impôts — Article 197</h2>
               <p class="folio-excerpt">
@@ -141,38 +141,38 @@
               </p>
               <dl class="folio-meta">
                 <div>
-                  <dt>En vigueur du</dt>
-                  <dd class="mono">01/01/2025 — ouvert</dd>
+                  <dt>Période d’application</dt>
+                  <dd>En vigueur depuis le 01/01/2025</dd>
                 </div>
                 <div>
-                  <dt>Preuve des liens</dt>
-                  <dd class="mono">source_metadata + mentions</dd>
+                  <dt>Source officielle</dt>
+                  <dd>Légifrance — lien direct vérifié</dd>
                 </div>
                 <div>
-                  <dt>Provenance</dt>
-                  <dd class="mono">DILA LEGI · sha256</dd>
+                  <dt>Comparaison</dt>
+                  <dd>Historique des versions mot à mot</dd>
                 </div>
                 <div>
-                  <dt>Recherche</dt>
-                  <dd>Hybride (GIN + HNSW 1024-dim)</dd>
+                  <dt>Textes associés</dt>
+                  <dd>Doctrine BOFiP et décisions qui citent</dd>
                 </div>
               </dl>
             </div>
 
             <div class="folio-body" data-folio-panel="bofip" hidden>
               <div class="folio-head">
-                <span class="badge badge-bofip">BOFiP</span>
+                <span class="badge badge-bofip">BOFiP · Doctrine</span>
                 <span
                   class="badge tone-ok"
                   data-date-status
-                  data-status-d2025="Opposable L. 80 A"
+                  data-status-d2025="Opposable — art. L. 80 A"
                   data-tone-d2025="ok"
-                  data-status-d2026="Opposable L. 80 A"
+                  data-status-d2026="Opposable — art. L. 80 A"
                   data-tone-d2026="ok"
                 >
-                  Opposable L. 80 A
+                  Opposable — art. L. 80 A
                 </span>
-                <span class="mono badge tone-neutral">BOI-IS-LIQ-20-10</span>
+                <span class="badge tone-neutral">BOI-IS-LIQ-20-10</span>
               </div>
               <h2 class="folio-title">Taux réduit d’IS en faveur des PME</h2>
               <p class="folio-excerpt">
@@ -182,101 +182,101 @@
               </p>
               <dl class="folio-meta">
                 <div>
-                  <dt>Source</dt>
-                  <dd>DGFiP BOFiP-Impôts</dd>
+                  <dt>Autorité</dt>
+                  <dd>DGFiP — Bulletin officiel des finances</dd>
                 </div>
                 <div>
-                  <dt>Portée doctrinale</dt>
-                  <dd>LPF art. L. 80 A</dd>
+                  <dt>Portée pratique</dt>
+                  <dd>Invocable face à l’administration</dd>
                 </div>
                 <div>
-                  <dt>Indexation</dt>
-                  <dd>Hybride (30 494 extraits)</dd>
+                  <dt>Conditions liées</dt>
+                  <dd>Art. 219 I-b du CGI et jurisprudence</dd>
                 </div>
                 <div>
-                  <dt>Traçabilité</dt>
-                  <dd class="mono">document.xml + data.html</dd>
+                  <dt>Suivi de dossier</dt>
+                  <dd>Alerte si cette fiche est modifiée</dd>
                 </div>
               </dl>
             </div>
 
             <div class="folio-body" data-folio-panel="jade" hidden>
               <div class="folio-head">
-                <span class="badge badge-jade">JADE</span>
+                <span class="badge badge-jade">Jurisprudence</span>
                 <span
                   class="badge tone-ok"
                   data-date-status
-                  data-status-d2025="Hybride (GIN + HNSW)"
+                  data-status-d2025="Décision intégrale"
                   data-tone-d2025="ok"
-                  data-status-d2026="Hybride (GIN + HNSW)"
+                  data-status-d2026="Décision intégrale"
                   data-tone-d2026="ok"
                 >
-                  Hybride (GIN + HNSW)
+                  Décision intégrale
                 </span>
-                <span class="mono badge tone-neutral">SCT 19- Fiscal</span>
+                <span class="badge tone-neutral">CE · CAA · TA</span>
               </div>
-              <h2 class="folio-title">Jurisprudence administrative (CE, CAA, TA)</h2>
+              <h2 class="folio-title">Contentieux fiscal administratif</h2>
               <p class="folio-excerpt">
-                Intégralité des décisions fiscales filtrées sur le plan de classement JADE :
-                <span class="mono">BLOC_TEXTUEL</span> complet conservé avec
-                <span class="mono">SOMMAIRE/ANA</span> et vectorisé à 100&nbsp;%.
+                Consultez l’intégralité des décisions fiscales du Conseil d’État, des cours
+                administratives d’appel et des tribunaux administratifs, reliées directement aux
+                articles du CGI et du LPF qu’elles interprètent.
               </p>
               <dl class="folio-meta">
                 <div>
-                  <dt>Volume indexé</dt>
-                  <dd class="mono">61 011 décisions · 302 135 extraits</dd>
+                  <dt>Fonds couvert</dt>
+                  <dd>61 011 décisions fiscales</dd>
                 </div>
                 <div>
-                  <dt>Statut vectoriel</dt>
-                  <dd>100&nbsp;% vectorisé (1024-dim)</dd>
+                  <dt>Lecture</dt>
+                  <dd>Analyse et texte intégral de l’arrêt</dd>
                 </div>
                 <div>
-                  <dt>Citations résolues</dt>
-                  <dd>Liées vers CGI, LPF et BOFiP</dd>
+                  <dt>Recoupement</dt>
+                  <dd>Liens vers les textes et commentaires</dd>
                 </div>
                 <div>
-                  <dt>Provenance</dt>
-                  <dd class="mono">DILA JADE · XML authentique</dd>
+                  <dt>Mise à jour</dt>
+                  <dd>Actualisation quotidienne</dd>
                 </div>
               </dl>
             </div>
 
             <div class="folio-body" data-folio-panel="rm" hidden>
               <div class="folio-head">
-                <span class="badge badge-rm">RM · L. 80 A</span>
+                <span class="badge badge-rm">Réponse ministérielle</span>
                 <span
                   class="badge tone-ok"
                   data-date-status
-                  data-status-d2025="Publié au JO"
+                  data-status-d2025="Publiée au Journal officiel"
                   data-tone-d2025="ok"
-                  data-status-d2026="Publié au JO"
+                  data-status-d2026="Publiée au Journal officiel"
                   data-tone-d2026="ok"
                 >
-                  Publié au JO
+                  Publiée au Journal officiel
                 </span>
-                <span class="mono badge tone-neutral">AN / Sénat</span>
               </div>
-              <h2 class="folio-title">Réponses ministérielles fiscales</h2>
+              <h2 class="folio-title">Réponses parlementaires fiscales</h2>
               <p class="folio-excerpt">
-                Réponses parlementaires publiées au Journal officiel, signalées explicitement pour
-                leur portée opposable au sens de l’article L. 80 A du LPF.
+                Retrouvez les réponses ministérielles publiées au Journal officiel ainsi que les
+                conventions fiscales internationales conclues par la France, prêtes à être citées
+                dans vos consultations.
               </p>
               <dl class="folio-meta">
                 <div>
-                  <dt>Volume actif</dt>
-                  <dd class="mono">1 321 réponses JO</dd>
+                  <dt>Réponses JO</dt>
+                  <dd>1 321 réponses fiscales</dd>
                 </div>
                 <div>
-                  <dt>Conventions fiscales</dt>
-                  <dd class="mono">229 traités bilatéraux DGFiP</dd>
+                  <dt>International</dt>
+                  <dd>229 conventions fiscales bilatérales</dd>
                 </div>
                 <div>
-                  <dt>Audit dédié</dt>
-                  <dd>Module Opposabilité L. 80 A / B</dd>
+                  <dt>Sécurisation</dt>
+                  <dd>Contrôle d’opposabilité L. 80 A / B</dd>
                 </div>
                 <div>
-                  <dt>Licence</dt>
-                  <dd>Open Licence 2.0 (Etalab)</dd>
+                  <dt>Archivage</dt>
+                  <dd>Exportable en note client A4</dd>
                 </div>
               </dl>
             </div>
@@ -284,267 +284,278 @@
         </div>
       </section>
 
-      <!-- Ruled Colophon Ledger -->
-      <section id="corpus" class="section section-tint">
+      <!-- Who It's For -->
+      <section id="pour-qui" class="section section-tint">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title">Inventaire réel de la base en production.</h2>
+            <h2 class="section-title">Pensé pour la pratique fiscale au quotidien.</h2>
             <p class="section-lead">
-              Relevé vérifié sur <span class="mono">frenchadmin-pg</span> (PostgreSQL 17,
-              <span class="mono">db-custom-2-8192</span>, 8&nbsp;Gio de RAM, index HNSW
-              1024-dim en mémoire).
-            </p>
-          </div>
-
-          <div class="ledger">
-            <div class="ledger-cell">
-              <div class="ledger-num">110 399</div>
-              <div class="ledger-label">Textes officiels cœur</div>
-              <div class="ledger-note">
-                7 codes fiscaux LEGI, doctrine active BOFiP et décisions fiscales JADE.
-              </div>
-            </div>
-            <div class="ledger-cell">
-              <div class="ledger-num">397 876</div>
-              <div class="ledger-label">Vecteurs actifs 1024-dim</div>
-              <div class="ledger-note">
-                100&nbsp;% de LEGI, BOFiP et JADE vectorisés avec Vertex AI
-                <span class="mono">gemini-embedding-001</span>.
-              </div>
-            </div>
-            <div class="ledger-cell">
-              <div class="ledger-num">1 239 202</div>
-              <div class="ledger-label">Liens du graphe</div>
-              <div class="ledger-note">
-                523 331 métadonnées officielles et mentions extraites sur 1 434 538 citations.
-              </div>
-            </div>
-            <div class="ledger-cell">
-              <div class="ledger-num">1 550</div>
-              <div class="ledger-label">Sources complémentaires</div>
-              <div class="ledger-note">
-                1 321 réponses ministérielles JO (opposables L. 80 A) et 229 conventions fiscales.
-              </div>
-            </div>
-          </div>
-
-          <div class="corpus-ribbon" aria-label="Répartition des documents du corpus">
-            <span class="seg-legi" title="LEGI : 43 011"></span>
-            <span class="seg-bofip" title="BOFiP : 6 377"></span>
-            <span class="seg-jade" title="JADE : 61 011"></span>
-            <span class="seg-ext" title="Complémentaires : 1 550"></span>
-          </div>
-          <div class="corpus-legend">
-            <span><span class="badge badge-legi">LEGI</span> 43 011 articles · 64 629 extraits</span>
-            <span><span class="badge badge-bofip">BOFiP</span> 6 377 fiches · 30 494 extraits</span>
-            <span><span class="badge badge-jade">JADE</span> 61 011 décisions · 302 135 extraits</span>
-            <span><span class="badge badge-rm">RM · L. 80 A</span> 1 321 réponses JO</span>
-            <span><span class="badge badge-cvb">CVB</span> 229 traités bilatéraux</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Guarantees Manifesto -->
-      <section id="garanties" class="section">
-        <div class="container">
-          <div class="section-head">
-            <h2 class="section-title">Quatre invariants inscrits dans le moteur.</h2>
-            <p class="section-lead">
-              En fiscalité, une réponse plausible mais périmée ou non sourcée ne vaut rien. Ces
-              règles sont garanties par le runtime Rust et le schéma PostgreSQL.
+              Que vous défendiez un dossier en contrôle fiscal, clôturiez un bilan ou validiez une
+              décision stratégique, LégiTaxe s’adapte à votre niveau d’exigence.
             </p>
           </div>
 
           <div class="manifesto">
             <article class="manifesto-item">
-              <h3>Séparation stricte publication et vigueur</h3>
+              <h3>Avocats fiscalistes</h3>
               <p>
-                Les intervalles d’applicabilité distinguent date de publication et période de
-                validité. Les bornes sentinelles (<span class="mono">2999-01-01</span>) sont
-                normalisées&nbsp;; aucune date manquante n’est inventée.
+                Préparez vos consultations, réclamations et réponses à proposition de rectification
+                avec les textes exacts des exercices non prescrits, les arrêts du Conseil d’État
+                pertinents et une note prête à annexer au dossier.
               </p>
             </article>
             <article class="manifesto-item">
-              <h3>Zéro génération LLM distante</h3>
+              <h3>Experts-comptables &amp; collaborateurs</h3>
               <p>
-                La route historique de synthèse générative est désactivée
-                (<span class="mono">410 Gone</span>). LégiTaxe assemble des faisceaux de preuves
-                déterministes reliés à des plages d’octets exactes et à leur SHA-256.
+                Sécurisez vos arrêtés de comptes, arbitrages rémunération / dividendes, TVA et
+                régimes micro ou réel sans perdre de temps à recouper manuellement Légifrance, le
+                BOFiP et les simulateurs épars.
               </p>
             </article>
             <article class="manifesto-item">
-              <h3>Distinction officiel contre mention extraite</h3>
+              <h3>Juristes &amp; directions fiscales</h3>
               <p>
-                Chaque arête du graphe juridique affiche son type de preuve
-                (<span class="mono">source_metadata</span> ou mention détectée par analyseur
-                lexical). Les arbitrages humains s’ajoutent dans un journal SQL immuable.
+                Suivez les séries BOFiP qui impactent votre groupe, repérez immédiatement les
+                modifications intervenues depuis votre dernière analyse et archivez vos prises de
+                position par dossier.
               </p>
             </article>
             <article class="manifesto-item">
-              <h3>Cloisonnement strict du cabinet</h3>
+              <h3>Chefs d’entreprise &amp; dirigeants</h3>
               <p>
-                Dossiers clients, notes privées et brouillons soumis à l’audit de citations restent
-                isolés en base locale, protégés par contrôle de rôle
-                (<span class="mono">Lecteur / Réviseur / Admin</span>), sans jamais partir vers un
-                modèle externe.
+                Comprenez clairement une règle fiscale avant d’engager une opération, simulez vos
+                impôts 2025/2026 et échangez avec votre avocat ou votre expert-comptable sur la
+                base de textes officiels vérifiés.
               </p>
             </article>
           </div>
         </div>
       </section>
 
-      <!-- Numbered Workflow Sequence -->
-      <section id="parcours" class="section section-tint">
+      <!-- Official Library Ledger -->
+      <section id="sources" class="section">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title">De la question brute à la note opposable.</h2>
+            <h2 class="section-title">Toute la matière fiscale officielle, reliée entre elle.</h2>
             <p class="section-lead">
-              Un même espace de travail regroupe recherche hybride, lecture comparée, graphe
-              juridique, dossiers clients et outils praticiens.
+              Plus de 111 900 textes officiels et 1,2 million de renvois entre loi, doctrine,
+              jurisprudence et traités — actualisés chaque jour.
+            </p>
+          </div>
+
+          <div class="ledger">
+            <div class="ledger-cell">
+              <div class="ledger-num">43 011</div>
+              <div class="ledger-label">Articles de loi</div>
+              <div class="ledger-note">
+                Code général des impôts et annexes, Livre des procédures fiscales et principaux
+                textes fiscaux.
+              </div>
+            </div>
+            <div class="ledger-cell">
+              <div class="ledger-num">6 377</div>
+              <div class="ledger-label">Fiches BOFiP</div>
+              <div class="ledger-note">
+                La doctrine officielle de l’administration fiscale, opposable au titre de l’article
+                L. 80 A du LPF.
+              </div>
+            </div>
+            <div class="ledger-cell">
+              <div class="ledger-num">61 011</div>
+              <div class="ledger-label">Décisions de justice</div>
+              <div class="ledger-note">
+                Jurisprudence fiscale du Conseil d’État, des cours administratives d’appel et des
+                tribunaux administratifs.
+              </div>
+            </div>
+            <div class="ledger-cell">
+              <div class="ledger-num">1 550</div>
+              <div class="ledger-label">Réponses &amp; traités</div>
+              <div class="ledger-note">
+                1 321 réponses ministérielles publiées au Journal officiel et 229 conventions
+                fiscales internationales.
+              </div>
+            </div>
+          </div>
+
+          <div class="corpus-ribbon" aria-label="Répartition du fonds documentaire">
+            <span class="seg-legi" title="Articles de loi : 43 011"></span>
+            <span class="seg-bofip" title="Doctrine BOFiP : 6 377"></span>
+            <span class="seg-jade" title="Jurisprudence fiscale : 61 011"></span>
+            <span class="seg-ext" title="Réponses JO et conventions : 1 550"></span>
+          </div>
+          <div class="corpus-legend">
+            <span><span class="badge badge-legi">Loi (CGI, LPF)</span> 43 011 articles</span>
+            <span><span class="badge badge-bofip">Doctrine BOFiP</span> 6 377 fiches</span>
+            <span><span class="badge badge-jade">Jurisprudence</span> 61 011 décisions</span>
+            <span><span class="badge badge-rm">Réponses JO</span> 1 321 réponses</span>
+            <span><span class="badge badge-cvb">Conventions</span> 229 traités bilatéraux</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Concrete Practitioner Workflows -->
+      <section id="usages" class="section section-tint">
+        <div class="container">
+          <div class="section-head">
+            <h2 class="section-title">De la question client à la note opposable.</h2>
+            <p class="section-lead">
+              Cinq gestes essentiels réunis dans un seul espace clair, sans distraction ni jargon
+              technique.
             </p>
           </div>
 
           <div class="workflow-list">
             <div class="workflow-row">
               <span class="wf-area">Recherche</span>
-              <h3 class="wf-title">Recherche hybride &amp; Lecteur 360°</h3>
+              <h3 class="wf-title">Trouver le texte applicable à la bonne année</h3>
               <p class="wf-desc">
-                Fusion RRF entre GIN français intégral et vecteurs HNSW sur tout le corpus (LEGI,
-                BOFiP et JADE). Double volet clavier (<span class="mono">Ctrl+K</span>,
-                <span class="mono">↑/↓</span>, <span class="mono">C</span> citer,
-                <span class="mono">D</span> diff LCS, <span class="mono">P</span> épingler).
+                Fixez la date des faits ou de l’exercice contrôlé. Consultez l’article exact,
+                comparez deux versions successives et ouvrez immédiatement les commentaires BOFiP et
+                arrêts qui le citent.
               </p>
             </div>
             <div class="workflow-row">
-              <span class="wf-area">Synthèse</span>
-              <h3 class="wf-title">Synthèse de preuves &amp; export A4</h3>
+              <span class="wf-area">Consultation</span>
+              <h3 class="wf-title">Rédiger une note de recherche sourcée</h3>
               <p class="wf-desc">
-                Impose une date des faits avant toute évaluation d’applicabilité. Exporte une note
-                de recherche fiscale en Markdown ou HTML prêt à imprimer, sans historique activé par
-                défaut.
+                Rassemblez vos fondements juridiques hiérarchisés (loi, doctrine, jurisprudence,
+                réponses ministérielles) et exportez une note claire, prête à imprimer ou à remettre
+                à un client ou un associé.
               </p>
             </div>
             <div class="workflow-row">
-              <span class="wf-area">Graphe</span>
-              <h3 class="wf-title">Graphe d’autorités</h3>
+              <span class="wf-area">Relecture</span>
+              <h3 class="wf-title">Vérifier un projet de note avant envoi</h3>
               <p class="wf-desc">
-                Exploration récursive jusqu’à 4 sauts (plafond explicite de 200 liens), filtrage par
-                preuve officielle ou mention extraite, et vue tableau intégralement opérable au
-                clavier.
+                Collez votre brouillon : LégiTaxe identifie chaque référence fiscale citée et vous
+                alerte immédiatement si un texte est abrogé, modifié ou imprécis à la date retenue.
               </p>
             </div>
             <div class="workflow-row">
-              <span class="wf-area">Dossiers</span>
-              <h3 class="wf-title">Dossiers clients, veille &amp; dérives</h3>
+              <span class="wf-area">Opposabilité</span>
+              <h3 class="wf-title">Sécuriser une position face à l’administration</h3>
               <p class="wf-desc">
-                Épinglage des articles avec empreinte versionnée, détection automatique des dérives
-                normatives, alertes par série BOFiP, flux Atom et échéancier exportable au format
-                <span class="mono">.ics</span>.
+                Vérifiez quelles fiches BOFiP et réponses ministérielles publiées au Journal officiel
+                peuvent être invoquées sur le fondement des articles L. 80 A et L. 80 B du LPF.
               </p>
             </div>
             <div class="workflow-row">
-              <span class="wf-area">Studio</span>
-              <h3 class="wf-title">Studio praticien</h3>
+              <span class="wf-area">Suivi &amp; calcul</span>
+              <h3 class="wf-title">Dossiers clients, veille et simulateurs CGI</h3>
               <p class="wf-desc">
-                Audit de citations sur brouillon éphémère, rapport d’opposabilité L. 80 A / L. 80 B,
-                calculateurs CGI 2025/2026 et modèles procéduraux.
+                Classez vos textes par dossier client, recevez une alerte si un texte épinglé change,
+                consultez l’échéancier fiscal et réalisez vos simulations IR, IS PME, TVA, PFU ou
+                choix de régime 2025/2026.
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Architecture Diagram -->
-      <section id="architecture" class="section">
+      <!-- Why Not a Generic AI Chatbot -->
+      <section id="garanties" class="section">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title">Un pipeline Rust vérifiable de bout en bout.</h2>
+            <h2 class="section-title">Pourquoi pas un assistant IA généraliste&nbsp;?</h2>
             <p class="section-lead">
-              Des archives XML officielles jusqu’au navigateur protégé par IAP, un seul binaire
-              Rust sert <span class="mono">/api/v1</span>, le serveur MCP et l’interface React 19
-              auto-hébergée.
+              Un outil grand public rédige vite, mais peut citer un alinéa abrogé ou un arrêt qui
+              n’existe pas. LégiTaxe a été conçu selon l’exigence inverse.
             </p>
           </div>
 
-          <div class="arch-card">
-            <svg class="arch-svg" viewBox="0 0 920 190" role="img" aria-label="Architecture technique LégiTaxe">
-              <defs>
-                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-                  <path d="M0 1L10 5L0 9z" fill="currentColor" />
-                </marker>
-              </defs>
-              <g stroke="var(--accent)" stroke-width="1.8" fill="none" color="var(--accent)">
-                <line x1="185" y1="95" x2="232" y2="95" marker-end="url(#arr)" />
-                <line x1="418" y1="95" x2="465" y2="95" marker-end="url(#arr)" />
-                <line x1="652" y1="95" x2="699" y2="95" marker-end="url(#arr)" />
-              </g>
-              <rect x="10" y="34" width="175" height="122" rx="10" fill="var(--surface-tint)" stroke="var(--line)" stroke-width="1.4" />
-              <text x="26" y="60" font-size="10.5" font-weight="600" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">SOURCES OUVERTES</text>
-              <text x="26" y="84" font-size="14" font-weight="600" fill="var(--ink)">DILA &amp; DGFiP</text>
-              <text x="26" y="106" font-size="12" fill="var(--ink-muted)">LEGI · BOFiP · JADE</text>
-              <text x="26" y="124" font-size="12" fill="var(--ink-muted)">RM JO · Conventions</text>
-              <text x="26" y="142" font-size="11" fill="var(--ink-muted)" font-family="JetBrains Mono Variable, monospace">Open Licence 2.0</text>
-
-              <rect x="238" y="34" width="180" height="122" rx="10" fill="var(--surface-tint)" stroke="var(--line)" stroke-width="1.4" />
-              <text x="254" y="60" font-size="10.5" font-weight="600" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">INGEST RUST</text>
-              <text x="254" y="84" font-size="14" font-weight="600" fill="var(--ink)">Parse &amp; Vecteurs</text>
-              <text x="254" y="106" font-size="12" fill="var(--ink-muted)">SHA-256 · Quarantaine</text>
-              <text x="254" y="124" font-size="12" fill="var(--ink-muted)">Vertex 1024-dim (100%)</text>
-              <text x="254" y="142" font-size="11" fill="var(--ink-muted)" font-family="JetBrains Mono Variable, monospace">Sync quotidien 04:30</text>
-
-              <rect x="470" y="34" width="182" height="122" rx="10" fill="var(--surface-tint)" stroke="var(--line)" stroke-width="1.4" />
-              <text x="486" y="60" font-size="10.5" font-weight="600" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">STOCKAGE V6</text>
-              <text x="486" y="84" font-size="14" font-weight="600" fill="var(--ink)">PG 17 · 8 Gio RAM</text>
-              <text x="486" y="106" font-size="12" fill="var(--ink-muted)">GIN français intégral</text>
-              <text x="486" y="124" font-size="12" fill="var(--ink-muted)">HNSW 397 876 vecteurs</text>
-              <text x="486" y="142" font-size="11" fill="var(--ink-muted)" font-family="JetBrains Mono Variable, monospace">PITR + 7 sauvegardes</text>
-
-              <rect x="704" y="34" width="204" height="122" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5" />
-              <text x="720" y="60" font-size="10.5" font-weight="600" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">APP.LEGITAXE.COM</text>
-              <text x="720" y="84" font-size="14" font-weight="600" fill="var(--ink)">LégiTaxe Workbench</text>
-              <text x="720" y="106" font-size="12" fill="var(--ink-secondary)">Axum + React 19 SPA</text>
-              <text x="720" y="124" font-size="12" fill="var(--ink-secondary)">Cloud Run IAP · CSP</text>
-              <text x="720" y="142" font-size="11" fill="var(--accent)" font-family="JetBrains Mono Variable, monospace">Zéro CDN · Zéro LLM</text>
-            </svg>
+          <div class="compare-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Critère</th>
+                  <th scope="col">Assistant IA généraliste</th>
+                  <th scope="col">LégiTaxe</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Exactitude des textes</th>
+                  <td>Peut paraphraser ou inventer une référence inexistante</td>
+                  <td><strong>Extrait mot pour mot d’un texte officiel</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Exercices antérieurs</th>
+                  <td>Mélange souvent l’état du droit passé et la dernière loi de finances</td>
+                  <td><strong>Filtrage strict à la date des faits ou de l’exercice</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Opposabilité L. 80 A</th>
+                  <td>Confond articles de blog, commentaires et doctrine opposable</td>
+                  <td><strong>BOFiP et réponses JO identifiés explicitement</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Remise au client</th>
+                  <td>Oblige à tout revérifier ligne par ligne sur Légifrance</td>
+                  <td><strong>Note A4 prête à imprimer avec liens officiels directs</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Secret professionnel</th>
+                  <td>Questions souvent conservées pour améliorer le modèle</td>
+                  <td><strong>Dossiers et brouillons strictement cloisonnés</strong></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
 
-      <!-- Honest Limitations -->
-      <section id="transparence" class="section section-tint">
+      <!-- FAQ -->
+      <section id="faq" class="section section-tint">
         <div class="container">
           <div class="section-head">
-            <h2 class="section-title">Ce qui est livré aujourd’hui — et ses limites connues.</h2>
+            <h2 class="section-title">Questions fréquentes.</h2>
             <p class="section-lead">
-              Nous publions nos limites opérationnelles avec la même rigueur que nos sources.
+              Tout ce qu’un cabinet ou une direction financière doit savoir avant d’ouvrir un accès.
             </p>
           </div>
 
-          <div class="honesty-panel">
-            <ul class="honesty-grid">
-              <li>
-                <strong>Vectorisation intégrale achevée</strong>
-                Les 397 876 segments des trois corpus cœur (LEGI, BOFiP et les 61 011 décisions
-                fiscales JADE) disposent désormais d’un vecteur actif 1024-dim dans PostgreSQL.
-              </li>
-              <li>
-                <strong>Évaluation non signée par un avocat</strong>
-                Les jeux de mesure publiés dans le dépôt restent étiquetés honnêtement
-                (<span class="mono">agent_silver_eval</span> / smoke test) tant qu’une adjudication
-                humaine n’est pas signée.
-              </li>
-              <li>
-                <strong>Hébergement pilote en us-west1</strong>
-                L’instance actuelle tourne sur Cloud Run + Cloud SQL aux États-Unis. Une migration
-                vers une région UE (<span class="mono">europe-west9</span> Paris ou
-                <span class="mono">europe-west1</span>) précédera tout dossier client RGPD.
-              </li>
-              <li>
-                <strong>Accès restreint par liste d’autorisation</strong>
-                L’application <a href="https://app.legitaxe.com">app.legitaxe.com</a> est protégée
-                par Google SSO IAP avec rôles explicites Lecteur, Réviseur et Admin.
-              </li>
-            </ul>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>LégiTaxe remplace-t-il l’avocat fiscaliste ou l’expert-comptable&nbsp;?</summary>
+              <p>
+                Non. LégiTaxe est un outil de recherche, de vérification et de documentation. Il ne
+                formule jamais de conseil juridique automatique à la place du professionnel&nbsp;: il
+                vous livre les textes officiels exacts pour appuyer votre analyse.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>D’où viennent les textes consultés&nbsp;?</summary>
+              <p>
+                Exclusivement des publications officielles françaises&nbsp;: Légifrance (codes
+                fiscaux et décisions des juridictions administratives), DGFiP (BOFiP-Impôts et
+                conventions fiscales internationales) et Journal officiel (réponses ministérielles).
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>Puis-je vérifier une situation sur un exercice passé (contrôle fiscal)&nbsp;?</summary>
+              <p>
+                Oui. C’est l’un des usages principaux&nbsp;: vous choisissez la date des faits ou
+                de l’exercice concerné afin de consulter l’état exact du droit à cette période et de
+                comparer avec la rédaction actuelle.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>À quelle fréquence la base est-elle actualisée&nbsp;?</summary>
+              <p>
+                La base est mise à jour automatiquement chaque jour afin d’intégrer les nouvelles
+                versions législatives, les modifications de doctrine BOFiP et les décisions fiscales
+                publiées.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>Mes dossiers clients et projets de notes restent-ils confidentiels&nbsp;?</summary>
+              <p>
+                Oui. Les dossiers clients, annotations internes et brouillons soumis à la relecture
+                de citations restent strictement isolés dans votre espace privé. Ils ne sont jamais
+                partagés ni utilisés pour entraîner une intelligence artificielle.
+              </p>
+            </details>
           </div>
         </div>
       </section>
@@ -552,22 +563,17 @@
       <!-- Final CTA -->
       <section class="cta-band">
         <div class="container">
-          <h2 class="cta-title">Vérifiez vos fondements fiscaux à la source.</h2>
+          <h2 class="cta-title">Sécurisez chaque réponse fiscale dès la source.</h2>
           <p class="cta-sub">
-            Ouvrez l’espace de travail LégiTaxe ou consultez le code source et la documentation
-            complète du projet.
+            Rejoignez l’espace de travail LégiTaxe pour rechercher, vérifier et documenter vos
+            dossiers fiscaux en toute confiance.
           </p>
           <div class="cta-buttons">
             <a href="https://app.legitaxe.com" class="btn btn-primary btn-lg">
-              Ouvrir app.legitaxe.com
+              Accéder à LégiTaxe
             </a>
-            <a
-              href="https://github.com/yawo/taxfrance-rust"
-              class="btn btn-secondary btn-lg"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Code source sur GitHub
+            <a href="#pour-qui" class="btn btn-secondary btn-lg">
+              Revoir les cas d’usage
             </a>
           </div>
         </div>
@@ -577,16 +583,15 @@
     <footer class="site-footer">
       <div class="container footer-inner">
         <span>
-          <strong>LégiTaxe</strong> · Données publiques DILA &amp; DGFiP (Open Licence 2.0) ·
-          Aucun cookie, aucun traceur.
+          <strong>LégiTaxe</strong> · Recherche et sécurisation en droit fiscal français · Aucun
+          cookie publicitaire.
         </span>
         <div class="footer-links">
-          <a href="https://app.legitaxe.com">Application</a>
-          <a href="#corpus">Corpus</a>
-          <a href="#architecture">Architecture</a>
-          <a href="https://github.com/yawo/taxfrance-rust" target="_blank" rel="noopener noreferrer">
-            GitHub
-          </a>
+          <a href="https://app.legitaxe.com">Accéder à l’application</a>
+          <a href="#pour-qui">Pour qui</a>
+          <a href="#sources">Sources</a>
+          <a href="#garanties">Garanties</a>
+          <a href="#faq">Questions</a>
         </div>
       </div>
     </footer>
