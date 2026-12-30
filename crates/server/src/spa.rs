@@ -34,7 +34,7 @@ pub fn resolve_web_dist() -> Option<PathBuf> {
     None
 }
 
-fn apply_security_headers(res: &mut Response, cache: &'static str) {
+pub(crate) fn apply_security_headers(res: &mut Response, cache: &'static str) {
     let headers = res.headers_mut();
     headers.insert(
         "content-security-policy",

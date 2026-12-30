@@ -45,7 +45,8 @@ export function VeillePage() {
     },
   });
 
-  const entries = watchQuery.data?.entries ?? watchQuery.data?.watchlists ?? [];
+  const entries =
+    watchQuery.data?.items ?? watchQuery.data?.entries ?? watchQuery.data?.watchlists ?? [];
 
   const copyAtom = async () => {
     try {

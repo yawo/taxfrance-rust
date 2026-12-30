@@ -47,7 +47,7 @@ export function GraphPage() {
         {
           entity_ids: activeSeeds,
           max_depth: depth,
-          max_rows: 120,
+          max_rows: 200,
           evidence_kind: evidenceFilter || undefined,
           facts_date: factsDate || null,
         },
@@ -227,16 +227,34 @@ export function GraphPage() {
                       strokeOpacity={isSel ? 1 : 0.55}
                       strokeDasharray={official ? undefined : '4 3'}
                       markerEnd={official ? 'url(#arrow-solid)' : 'url(#arrow-dash)'}
-                      className="cursor-pointer"
+                      className="cursor-pointer focus:outline-none"
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Lien ${e.source_entity_id} vers ${e.target_entity_id} (${e.relation_kind})`}
                       onClick={() => setSelectedEdge(e)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          setSelectedEdge(e);
+                        }
+                      }}
                     />
                   );
                 })}
                 {Array.from(layout.positions.entries()).map(([id, p]) => (
                   <g
                     key={id}
-                    className="cursor-pointer"
+                    className="cursor-pointer focus:outline-none"
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Ouvrir ${id} dans le lecteur`}
                     onClick={() => navigate(`/doc/${p.corpus}/${encodeURIComponent(id)}`)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        navigate(`/doc/${p.corpus}/${encodeURIComponent(id)}`);
+                      }
+                    }}
                   >
                     <circle
                       cx={p.x}
@@ -280,8 +298,17 @@ export function GraphPage() {
                   {edges.map((e, i) => (
                     <tr
                       key={e.edge_id ?? i}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Sélectionner le lien ${e.source_entity_id} vers ${e.target_entity_id}`}
                       onClick={() => setSelectedEdge(e)}
-                      className="cursor-pointer border-t"
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          setSelectedEdge(e);
+                        }
+                      }}
+                      className="cursor-pointer border-t focus-visible:outline-2"
                       style={{ borderColor: 'var(--line-subtle)' }}
                     >
                       <td className="px-3 py-2 font-mono-id">{e.source_entity_id}</td>
@@ -301,9 +328,9 @@ export function GraphPage() {
           )}
         </div>
 
-        {/* Right Provenance Drawer */}
+        {/* Right Provenance Drawer (stacked below on smaller viewports) */}
         <aside
-          className="scroll-pane hidden overflow-y-auto border-l p-4 lg:block"
+          className="scroll-pane overflow-y-auto border-t p-4 lg:border-t-0 lg:border-l"
           style={{ borderColor: 'var(--line)', backgroundColor: 'var(--surface)' }}
         >
           <h2 className="text-[12px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>

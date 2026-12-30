@@ -458,3 +458,36 @@ async fn remote_auth_token_is_enforced_when_configured() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn legacy_route_includes_security_and_csp_headers() {
+    let (_dir, store) = seeded_store();
+    let app = router(AppState::new(store));
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/legacy")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let headers = res.headers();
+    assert!(headers.contains_key("content-security-policy"));
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        headers.get("referrer-policy").and_then(|v| v.to_str().ok()),
+        Some("no-referrer")
+    );
+    assert_eq!(
+        headers.get("x-frame-options").and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+}

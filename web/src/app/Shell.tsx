@@ -16,9 +16,9 @@ import {
   GitFork,
   Menu,
   Moon,
+  Scale,
   Search,
   ShieldCheck,
-  Sparkles,
   StickyNote,
   Sun,
   X,
@@ -45,7 +45,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Recherche',
     items: [
       { to: '/search', label: 'Recherche & Lecteur', icon: Search },
-      { to: '/evidence', label: 'Synthèse de preuves', icon: Sparkles },
+      { to: '/evidence', label: 'Synthèse de preuves', icon: Scale },
       { to: '/graph', label: "Graphe d'autorités", icon: GitFork },
     ],
   },
@@ -301,7 +301,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 style={{ color: 'var(--ink)' }}
                 aria-label="Date des faits"
               />
-              {factsDate && (
+              {factsDate ? (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -309,10 +309,34 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     setFactsDate('');
                   }}
                   className="rounded p-0.5 hover:opacity-70 cursor-pointer"
-                  aria-label="Effacer la date des faits"
+                  aria-label="Toutes dates"
+                  title="Effacer la date des faits (toutes dates)"
                 >
                   <X className="h-3 w-3" />
                 </button>
+              ) : (
+                <span className="hidden xl:inline-flex items-center gap-1 border-l pl-1.5 text-[10.5px]" style={{ borderColor: 'var(--line)' }}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setFactsDate(new Date().toISOString().slice(0, 10));
+                    }}
+                    className="rounded px-1 py-0.5 hover:underline cursor-pointer"
+                  >
+                    Aujourd’hui
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setFactsDate('2025-06-01');
+                    }}
+                    className="rounded px-1 py-0.5 hover:underline cursor-pointer"
+                  >
+                    2025-06-01
+                  </button>
+                </span>
               )}
             </label>
 
@@ -330,7 +354,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   {activeDossier.title}
                 </button>
                 {activeDossier.facts_date && (
-                  <span className="font-mono-id opacity-75">· {formatDateFr(activeDossier.facts_date)}</span>
+                  <span className="font-mono-id opacity-75">· Faits du {formatDateFr(activeDossier.facts_date)}</span>
                 )}
                 <button
                   type="button"

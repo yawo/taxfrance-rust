@@ -30,7 +30,8 @@ describe('safeOfficialUrl', () => {
     expect(safeOfficialUrl('https://eur-lex.europa.eu/legal-content/FR/TXT/')).toBeTruthy();
   });
 
-  it('blocks javascript, data, and untrusted hosts', () => {
+  it('blocks http, javascript, data, and untrusted hosts', () => {
+    expect(safeOfficialUrl('http://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006304057')).toBeNull();
     expect(safeOfficialUrl('javascript:alert(1)')).toBeNull();
     expect(safeOfficialUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
     expect(safeOfficialUrl('https://evil.example.com/phish')).toBeNull();

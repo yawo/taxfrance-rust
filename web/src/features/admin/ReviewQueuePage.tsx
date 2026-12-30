@@ -52,18 +52,27 @@ export function ReviewQueuePage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
       ) {
         return;
       }
-      if (e.key.toLowerCase() === 'j') setSelectedIdx((i) => Math.min(items.length - 1, i + 1));
-      if (e.key.toLowerCase() === 'k') setSelectedIdx((i) => Math.max(0, i - 1));
+      const key = e.key.toLowerCase();
+      if (key === 'j') setSelectedIdx((i) => Math.min(items.length - 1, i + 1));
+      if (key === 'k') setSelectedIdx((i) => Math.max(0, i - 1));
+      if (active?.state === 'pending' && !submit.isPending) {
+        if (key === 'a') submit.mutate('accept');
+        if (key === 'r') submit.mutate('reject');
+        if (key === 'd') submit.mutate('defer');
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items.length]);
+  }, [items.length, active, submit]);
 
   if (!isReviewer) {
     return (
@@ -95,7 +104,9 @@ export function ReviewQueuePage() {
           </select>
         </div>
         <div className="px-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-          Raccourcis : <kbd className="font-mono-id">J</kbd> / <kbd className="font-mono-id">K</kbd> pour naviguer
+          Raccourcis : <kbd className="font-mono-id">J</kbd>/<kbd className="font-mono-id">K</kbd> naviguer ·{' '}
+          <kbd className="font-mono-id">A</kbd> accepter · <kbd className="font-mono-id">R</kbd> rejeter ·{' '}
+          <kbd className="font-mono-id">D</kbd> reporter
         </div>
 
         {isLoading ? (
@@ -144,14 +155,72 @@ export function ReviewQueuePage() {
                 digest:{shortDigest(active.input_digest, 12)}
               </span>
             </div>
-            <Card className="p-4 space-y-2">
-              <h2 className="text-[13px] font-semibold">Mention à arbitrer</h2>
-              <pre
-                className="overflow-auto whitespace-pre-wrap rounded p-3 font-mono-id text-[12px]"
-                style={{ backgroundColor: 'var(--bg)', color: 'var(--ink-secondary)' }}
-              >
-                {JSON.stringify(active, null, 2)}
-              </pre>
+            <Card className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold">Mention à arbitrer</h2>
+                <StatusPill label={active.item_kind} tone="neutral" />
+              </div>
+              <dl className="grid grid-cols-1 gap-2 text-[12.5px] sm:grid-cols-2">
+                <div>
+                  <dt className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>Mention brute</dt>
+                  <dd className="font-mono-id font-medium">{active.raw_surface || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>Forme normalisée</dt>
+                  <dd className="font-mono-id">{active.normalized_surface || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>Source</dt>
+                  <dd className="font-mono-id">
+                    {active.source_corpus ? `${active.source_corpus}:${active.source_id ?? ''}` : active.mention_id}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>Priorité</dt>
+                  <dd className="font-mono-id">{active.priority.toFixed(2)}</dd>
+                </div>
+              </dl>
+              {active.context && (
+                <blockquote
+                  className="rounded border-l-2 px-3 py-2 font-serif-legal text-[14.5px] leading-relaxed"
+                  style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--bg)' }}
+                >
+                  {active.context}
+                </blockquote>
+              )}
+              {Array.isArray(active.candidates) && active.candidates.length > 0 && (
+                <div className="overflow-x-auto rounded border" style={{ borderColor: 'var(--line)' }}>
+                  <table className="w-full text-left text-[12px]">
+                    <thead style={{ backgroundColor: 'var(--surface-subtle)', color: 'var(--ink-muted)' }}>
+                      <tr>
+                        <th className="px-2.5 py-1.5 font-medium">Candidat</th>
+                        <th className="px-2.5 py-1.5 font-medium">Route</th>
+                        <th className="px-2.5 py-1.5 font-medium">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {active.candidates.map((c, idx) => (
+                        <tr key={idx} className="border-t" style={{ borderColor: 'var(--line-subtle)' }}>
+                          <td className="px-2.5 py-1.5 font-mono-id">{c.title || c.source_id || c.id || '—'}</td>
+                          <td className="px-2.5 py-1.5">{c.route ?? '—'}</td>
+                          <td className="px-2.5 py-1.5 font-mono-id">{typeof c.score === 'number' ? c.score.toFixed(3) : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <details className="text-[12px]">
+                <summary className="cursor-pointer" style={{ color: 'var(--ink-muted)' }}>
+                  Voir le JSON complet d’audit
+                </summary>
+                <pre
+                  className="mt-2 overflow-auto whitespace-pre-wrap rounded p-3 font-mono-id text-[11.5px]"
+                  style={{ backgroundColor: 'var(--bg)', color: 'var(--ink-secondary)' }}
+                >
+                  {JSON.stringify(active, null, 2)}
+                </pre>
+              </details>
             </Card>
             {active.state === 'pending' && (
               <Card className="p-4 space-y-3">

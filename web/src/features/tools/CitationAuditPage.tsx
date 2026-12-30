@@ -109,8 +109,8 @@ export function CitationAuditPage() {
                         <div className="flex flex-wrap items-center gap-2 text-[12px]">
                           {it.corpus && <CorpusBadge corpus={it.corpus} compact />}
                           {it.source_id && <CopyIdButton value={it.source_id} />}
-                          <DateLabel label="Du" date={it.valid_from} />
-                          <DateLabel label="Au" date={it.valid_to} />
+                          <DateLabel label="En vigueur du" date={it.valid_from} />
+                          <DateLabel label="Jusqu’au" date={it.valid_to} />
                           {extUrl && (
                             <a href={extUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline" style={{ color: 'var(--accent)' }}>
                               Source <ExternalLink className="h-3 w-3" />

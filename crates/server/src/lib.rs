@@ -539,8 +539,10 @@ async fn index(State(state): State<AppState>, uri: axum::http::Uri) -> Response 
     .await
 }
 
-async fn legacy_index() -> Html<&'static str> {
-    Html(INDEX_HTML)
+async fn legacy_index() -> Response {
+    let mut res = Html(INDEX_HTML).into_response();
+    spa::apply_security_headers(&mut res, "no-cache");
+    res
 }
 
 async fn spa_fallback(State(state): State<AppState>, uri: axum::http::Uri) -> Response {

@@ -23,7 +23,7 @@ export function safeOfficialUrl(raw?: string | null): string | null {
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.protocol !== 'https:') return null;
     const host = u.hostname.toLowerCase();
     const ok = ALLOWED_EXTERNAL_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
     return ok ? u.toString() : null;

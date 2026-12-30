@@ -8,9 +8,9 @@ import {
   FileCheck2,
   FolderOpen,
   GitFork,
+  Scale,
   Search,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useWorkspace } from '../../app/WorkspaceContext';
@@ -227,7 +227,7 @@ export function HomePage() {
             {
               title: 'Synthèse de preuves',
               desc: 'Constitue un dossier de sources hiérarchisées avec contrôle de complétude et export A4.',
-              icon: Sparkles,
+              icon: Scale,
               to: '/evidence',
             },
             {

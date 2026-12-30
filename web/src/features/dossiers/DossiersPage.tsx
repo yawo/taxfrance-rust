@@ -128,7 +128,9 @@ export function DossiersPage() {
     }
   };
 
-  const driftCount = Number((driftQuery.data?.drifted_count as number) ?? 0);
+  const driftCount = Number(
+    driftQuery.data?.count ?? driftQuery.data?.drifts?.length ?? driftQuery.data?.drifted_count ?? 0,
+  );
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 overflow-hidden md:grid-cols-[310px_1fr]">
@@ -216,7 +218,7 @@ export function DossiersPage() {
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
                     {d.client_ref && <span className="font-mono-id">{d.client_ref}</span>}
-                    {d.facts_date && <span>· {formatDateFr(d.facts_date)}</span>}
+                    {d.facts_date && <span>· Faits du {formatDateFr(d.facts_date)}</span>}
                   </div>
                 </button>
               );

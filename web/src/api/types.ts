@@ -202,17 +202,31 @@ export interface DocumentResponse {
 }
 
 export interface DiffLine {
-  kind: 'equal' | 'insert' | 'delete' | 'context';
+  tag: 'equal' | 'insert' | 'delete';
   text: string;
   old_line?: number | null;
   new_line?: number | null;
 }
 
+export interface DiffStats {
+  equal_lines: number;
+  deleted_lines: number;
+  inserted_lines: number;
+  unchanged: boolean;
+  truncated: boolean;
+}
+
 export interface DocumentDiffResponse {
+  corpus?: string;
+  source_id?: string;
+  version_count?: number;
   from_version?: VersionDto;
   to_version?: VersionDto;
-  stats?: { additions?: number; deletions?: number; unchanged?: number };
-  lines?: DiffLine[];
+  diff?: {
+    stats?: DiffStats;
+    lines?: DiffLine[];
+    unified?: string;
+  };
   [k: string]: unknown;
 }
 

@@ -26,11 +26,22 @@ import type {
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  request_id?: string;
+  retryable?: boolean;
+  details?: unknown;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    meta?: { request_id?: string; retryable?: boolean; details?: unknown },
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.request_id = meta?.request_id;
+    this.retryable = meta?.retryable;
+    this.details = meta?.details;
   }
 }
 
@@ -47,15 +58,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let code = `HTTP_${res.status}`;
     let message = res.statusText || 'Erreur réseau';
+    let meta: { request_id?: string; retryable?: boolean; details?: unknown } | undefined;
     try {
       const data = await res.json();
       if (data?.code) code = String(data.code);
       if (data?.message) message = String(data.message);
       else if (data?.error) message = String(data.error);
+      meta = {
+        request_id: data?.request_id ? String(data.request_id) : undefined,
+        retryable: typeof data?.retryable === 'boolean' ? data.retryable : undefined,
+        details: data?.details,
+      };
     } catch {
       // Keep status text
     }
-    throw new ApiError(res.status, code, message);
+    throw new ApiError(res.status, code, message, meta);
   }
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
@@ -229,9 +246,10 @@ export const api = {
       { method: 'DELETE' },
     ),
   dossierDrift: (dossierId: string, signal?: AbortSignal) =>
-    request<Record<string, unknown>>(`/api/v1/dossiers/${encodeURIComponent(dossierId)}/drift`, {
-      signal,
-    }),
+    request<{ dossier_id?: string; count?: number; drifts?: Record<string, unknown>[]; drifted_count?: number }>(
+      `/api/v1/dossiers/${encodeURIComponent(dossierId)}/drift`,
+      { signal },
+    ),
   exportDossier: (dossierId: string, format: 'markdown' | 'html' = 'html') =>
     request<string>(`/api/v1/dossiers/${encodeURIComponent(dossierId)}/export`, {
       method: 'POST',
@@ -247,9 +265,10 @@ export const api = {
     request<{ deleted: boolean }>(`/api/v1/notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }),
 
   watchlists: (signal?: AbortSignal) =>
-    request<{ entries: WatchlistEntry[]; watchlists?: WatchlistEntry[] }>('/api/v1/watchlists', {
-      signal,
-    }),
+    request<{ count?: number; items?: WatchlistEntry[]; entries?: WatchlistEntry[]; watchlists?: WatchlistEntry[] }>(
+      '/api/v1/watchlists',
+      { signal },
+    ),
   createWatchlist: (body: { kind: WatchlistEntry['kind']; pattern: string; label: string }) =>
     request<WatchlistEntry>('/api/v1/watchlists', { method: 'POST', body: JSON.stringify(body) }),
   deleteWatchlist: (watchId: string) =>

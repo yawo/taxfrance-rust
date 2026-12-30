@@ -133,6 +133,35 @@ export function DocumentReaderPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [corpus, sourceId, title]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'c' && !window.getSelection()?.toString()) {
+        navigator.clipboard
+          ?.writeText(formatLegalCitation({ corpus, sourceId, title, factsDate }))
+          .then(() => notify('Citation formatée copiée'))
+          .catch(() => notify('Copie refusée par le navigateur', 'warn'));
+      } else if (key === 'd' && !isExt) {
+        setTab((prev) => (prev === 'diff' ? 'text' : 'diff'));
+      } else if (key === 'p' && isReviewer && activeDossier && !pinToDossier.isPending) {
+        pinToDossier.mutate();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [corpus, sourceId, title, factsDate, isExt, isReviewer, activeDossier, pinToDossier.isPending]);
+
   const loading = isExt ? extQuery.isLoading : coreQuery.isLoading;
   const error = isExt ? extQuery.error : coreQuery.error;
 
@@ -378,7 +407,7 @@ export function DocumentReaderPanel({
                   </div>
                 </div>
 
-                {Array.isArray(diffQuery.data?.lines) && diffQuery.data.lines.length > 0 ? (
+                {Array.isArray(diffQuery.data?.diff?.lines) && diffQuery.data.diff.lines.length > 0 ? (
                   <div className="overflow-hidden rounded-[var(--radius-md)] border" style={{ borderColor: 'var(--line)' }}>
                     <div
                       className="flex items-center justify-between border-b px-3 py-2 text-[12px]"
@@ -386,30 +415,30 @@ export function DocumentReaderPanel({
                     >
                       <span className="font-medium">Comparaison déterministe LCS</span>
                       <span className="font-mono-id" style={{ color: 'var(--ink-muted)' }}>
-                        +{diffQuery.data.stats?.additions ?? 0} / −{diffQuery.data.stats?.deletions ?? 0}
+                        +{diffQuery.data.diff.stats?.inserted_lines ?? 0} / −{diffQuery.data.diff.stats?.deleted_lines ?? 0}
                       </span>
                     </div>
                     <pre className="scroll-pane max-h-[55vh] overflow-auto p-3 font-mono-id text-[12px] leading-relaxed">
-                      {diffQuery.data.lines.map((ln, idx) => (
+                      {diffQuery.data.diff.lines.map((ln, idx) => (
                         <div
                           key={idx}
                           className="rounded px-2 py-0.5 whitespace-pre-wrap"
                           style={{
                             backgroundColor:
-                              ln.kind === 'insert'
+                              ln.tag === 'insert'
                                 ? 'var(--ok-soft)'
-                                : ln.kind === 'delete'
+                                : ln.tag === 'delete'
                                   ? 'var(--danger-soft)'
                                   : 'transparent',
                             color:
-                              ln.kind === 'insert'
+                              ln.tag === 'insert'
                                 ? 'var(--ok)'
-                                : ln.kind === 'delete'
+                                : ln.tag === 'delete'
                                   ? 'var(--danger)'
                                   : 'var(--ink-secondary)',
                           }}
                         >
-                          {ln.kind === 'insert' ? '+ ' : ln.kind === 'delete' ? '− ' : '  '}
+                          {ln.tag === 'insert' ? '+ ' : ln.tag === 'delete' ? '− ' : '  '}
                           {ln.text}
                         </div>
                       ))}
@@ -465,7 +494,7 @@ export function DocumentReaderPanel({
                           {Boolean(b.evidence_kind) && <span>{String(b.evidence_kind)}</span>}
                         </div>
                       </div>
-                      <DateLabel label="Date" date={(b.valid_from as string) ?? null} />
+                      <DateLabel label="En vigueur du" date={(b.valid_from as string) ?? null} />
                     </button>
                   );
                 })}

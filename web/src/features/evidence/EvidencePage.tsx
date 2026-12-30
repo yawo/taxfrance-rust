@@ -7,8 +7,8 @@ import {
   Download,
   ExternalLink,
   Printer,
+  Scale,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import type { ChatResponse } from '../../api/types';
@@ -98,6 +98,10 @@ export function EvidencePage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (!factsDate) {
+                notify('Sélectionnez une date des faits avant de constituer le dossier.', 'warn');
+                return;
+              }
               if (question.trim()) run.mutate();
             }}
             className="space-y-3"
@@ -121,13 +125,18 @@ export function EvidencePage() {
                   style={{ borderColor: factsDate ? 'var(--accent)' : 'var(--warn)' }}
                 />
                 {!factsDate && (
-                  <span className="text-[11.5px]" style={{ color: 'var(--warn)' }}>
-                    (recommandée pour vérifier la vigueur)
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFactsDate(new Date().toISOString().slice(0, 10))}
+                    className="rounded px-1.5 py-0.5 text-[11.5px] font-medium underline cursor-pointer"
+                    style={{ color: 'var(--warn)' }}
+                  >
+                    Obligatoire — définir aujourd’hui
+                  </button>
                 )}
               </label>
-              <Button type="submit" variant="primary" disabled={!question.trim() || run.isPending}>
-                <Sparkles className="h-3.5 w-3.5" />
+              <Button type="submit" variant="primary" disabled={!question.trim() || !factsDate || run.isPending}>
+                <Scale className="h-3.5 w-3.5" />
                 {run.isPending ? 'Collecte des preuves…' : 'Constituer le dossier'}
               </Button>
             </div>

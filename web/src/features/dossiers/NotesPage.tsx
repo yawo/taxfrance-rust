@@ -57,7 +57,7 @@ export function NotesPage() {
                   <div className="flex items-center gap-2">
                     <CopyIdButton value={n.entity_id} />
                     <span className="text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                      {n.author} · {formatDateFr(n.updated_at)}
+                      {n.author} · Modifié le {formatDateFr(n.updated_at)}
                     </span>
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => del.mutate(n.note_id)}>

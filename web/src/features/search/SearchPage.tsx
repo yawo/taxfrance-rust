@@ -85,6 +85,38 @@ export function SearchPage() {
     }
   }, [data, selectedDoc]);
 
+  useEffect(() => {
+    const hits = data?.hits ?? [];
+    if (!hits.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const idx = hits.findIndex(
+        (h) => h.document.corpus === selectedDoc?.corpus && h.document.source_id === selectedDoc?.source_id,
+      );
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? Math.min(hits.length - 1, idx < 0 ? 0 : idx + 1)
+          : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      const next = hits[nextIdx];
+      if (next) {
+        setSelectedDoc({ corpus: next.document.corpus, source_id: next.document.source_id });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [data?.hits, selectedDoc]);
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
@@ -263,7 +295,7 @@ export function SearchPage() {
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
                         <span className="font-mono-id">{hit.document.source_id}</span>
-                        <DateLabel label="Du" date={hit.version.valid_from} />
+                        <DateLabel label="En vigueur du" date={hit.version.valid_from} />
                       </div>
                     </button>
                   );
