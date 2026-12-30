@@ -416,6 +416,9 @@ struct EmbedArgs {
     /// Number of chunks to embed per batch transaction.
     #[arg(long, default_value_t = 16)]
     batch_size: usize,
+    /// Number of concurrent embedding requests per wave (for hosted providers like Vertex AI).
+    #[arg(long, env = "FRENCHADMIN_EMBED_CONCURRENCY", default_value_t = 1)]
+    concurrency: usize,
     /// Optional cap on chunks embedded in this run.
     #[arg(long)]
     max_chunks: Option<usize>,
@@ -1271,10 +1274,12 @@ async fn run() -> Result<()> {
         }
         Command::Embed(args) => {
             let store = open_app_store(&config, &db).await?;
-            let (space_id, embedder): (String, Box<dyn frenchadmin_retrieval::Embedder>) =
-                match args.embed_provider.to_ascii_lowercase().as_str() {
-                    "vertex" => {
-                        let project = args
+            let (space_id, embedder): (
+                String,
+                std::sync::Arc<dyn frenchadmin_retrieval::Embedder>,
+            ) = match args.embed_provider.to_ascii_lowercase().as_str() {
+                "vertex" => {
+                    let project = args
                             .vertex_project
                             .clone()
                             .or_else(|| std::env::var("GOOGLE_CLOUD_PROJECT").ok())
@@ -1283,51 +1288,53 @@ async fn run() -> Result<()> {
                                     "--vertex-project (or FRENCHADMIN_VERTEX_PROJECT) is required for --embed-provider vertex"
                                 )
                             })?;
-                        let space_id = args.space_id.clone().unwrap_or_else(|| {
-                            frenchadmin_server::vertex_embed::DEFAULT_VERTEX_SPACE_ID.to_owned()
-                        });
-                        let vcfg = frenchadmin_server::vertex_embed::VertexEmbedConfig::new(
-                            project,
-                            &args.vertex_location,
-                            &args.vertex_model,
-                            space_id.clone(),
-                            frenchadmin_parser::M0_CHUNKER_VERSION,
-                        )
-                        .map_err(|e| anyhow::anyhow!("invalid Vertex embed config: {e}"))?;
-                        (
-                            space_id,
-                            Box::new(frenchadmin_server::vertex_embed::VertexEmbedder::new(vcfg)),
-                        )
-                    }
-                    "onnx" => {
-                        let space_id = args
-                            .space_id
-                            .clone()
-                            .unwrap_or_else(|| "bge-m3-onnx-int8-ort2".to_owned());
-                        let (model_path, tokenizer_path) = resolve_model_paths(
-                            args.model_dir.as_deref(),
-                            args.model.as_deref(),
-                            args.tokenizer.as_deref(),
-                        )?;
-                        let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
-                            space_id: space_id.clone(),
-                            model_name: args.model_name,
-                            model_revision: args.model_revision,
-                            model_path,
-                            tokenizer_path,
-                            expected_model_sha256: args.expected_model_sha256,
-                            expected_tokenizer_sha256: args.expected_tokenizer_sha256,
-                            chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
-                            max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
-                        };
-                        let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
-                            .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
-                        (space_id, Box::new(embedder))
-                    }
-                    other => {
-                        bail!("unknown --embed-provider {other:?}; expected `onnx` or `vertex`")
-                    }
-                };
+                    let space_id = args.space_id.clone().unwrap_or_else(|| {
+                        frenchadmin_server::vertex_embed::DEFAULT_VERTEX_SPACE_ID.to_owned()
+                    });
+                    let vcfg = frenchadmin_server::vertex_embed::VertexEmbedConfig::new(
+                        project,
+                        &args.vertex_location,
+                        &args.vertex_model,
+                        space_id.clone(),
+                        frenchadmin_parser::M0_CHUNKER_VERSION,
+                    )
+                    .map_err(|e| anyhow::anyhow!("invalid Vertex embed config: {e}"))?;
+                    (
+                        space_id,
+                        std::sync::Arc::new(frenchadmin_server::vertex_embed::VertexEmbedder::new(
+                            vcfg,
+                        )),
+                    )
+                }
+                "onnx" => {
+                    let space_id = args
+                        .space_id
+                        .clone()
+                        .unwrap_or_else(|| "bge-m3-onnx-int8-ort2".to_owned());
+                    let (model_path, tokenizer_path) = resolve_model_paths(
+                        args.model_dir.as_deref(),
+                        args.model.as_deref(),
+                        args.tokenizer.as_deref(),
+                    )?;
+                    let cfg = frenchadmin_embed_onnx::OnnxModelConfig {
+                        space_id: space_id.clone(),
+                        model_name: args.model_name,
+                        model_revision: args.model_revision,
+                        model_path,
+                        tokenizer_path,
+                        expected_model_sha256: args.expected_model_sha256,
+                        expected_tokenizer_sha256: args.expected_tokenizer_sha256,
+                        chunker_version: frenchadmin_parser::M0_CHUNKER_VERSION.to_owned(),
+                        max_tokens: frenchadmin_embed_onnx::BGE_M3_MAX_TOKENS,
+                    };
+                    let embedder = frenchadmin_embed_onnx::BgeM3OnnxEmbedder::load(&cfg)
+                        .map_err(|e| anyhow::anyhow!("loading ONNX embedder: {e}"))?;
+                    (space_id, std::sync::Arc::new(embedder))
+                }
+                other => {
+                    bail!("unknown --embed-provider {other:?}; expected `onnx` or `vertex`")
+                }
+            };
             if !args.min_recall.is_finite() || !(0.0..=1.0).contains(&args.min_recall) {
                 anyhow::bail!(
                     "--min-recall must be finite and in [0.0, 1.0], got {}",
@@ -1339,6 +1346,12 @@ async fn run() -> Result<()> {
             store.put_embedding_space(&space).await?;
 
             let batch_size = args.batch_size.clamp(1, 256);
+            let concurrency = if args.embed_provider.eq_ignore_ascii_case("vertex") {
+                args.concurrency.clamp(1, 16)
+            } else {
+                1
+            };
+            let wave_size = batch_size.saturating_mul(concurrency);
             let mut embedded_total = 0usize;
             let mut sparse_terms_total = 0usize;
             let started = std::time::Instant::now();
@@ -1349,7 +1362,7 @@ async fn run() -> Result<()> {
                 if remaining == Some(0) {
                     break;
                 }
-                let fetch = remaining.map_or(batch_size, |r| r.min(batch_size));
+                let fetch = remaining.map_or(wave_size, |r| r.min(wave_size));
                 let chunks = store
                     .list_unembedded_chunks_filtered(&space_id, fetch, &args.exclude_corpus)
                     .await?;
@@ -1370,9 +1383,39 @@ async fn run() -> Result<()> {
                         })
                     })
                     .collect();
-                let outputs = embedder
-                    .embed(&inputs)
-                    .map_err(|e| anyhow::anyhow!("embedding batch failed: {e}"))?;
+                let outputs = if concurrency <= 1 || inputs.len() <= batch_size {
+                    let emb = std::sync::Arc::clone(&embedder);
+                    tokio::task::spawn_blocking(move || emb.embed(&inputs))
+                        .await
+                        .map_err(|e| anyhow::anyhow!("embedding task panicked: {e}"))?
+                        .map_err(|e| anyhow::anyhow!("embedding batch failed: {e}"))?
+                } else {
+                    let emb = std::sync::Arc::clone(&embedder);
+                    tokio::task::spawn_blocking(move || {
+                        std::thread::scope(|scope| {
+                            let handles: Vec<_> = inputs
+                                .chunks(batch_size)
+                                .map(|sub| {
+                                    let e = std::sync::Arc::clone(&emb);
+                                    scope.spawn(move || e.embed(sub))
+                                })
+                                .collect();
+                            let mut merged = Vec::with_capacity(inputs.len());
+                            for h in handles {
+                                let part = h.join().map_err(|_| {
+                                    frenchadmin_retrieval::VectorError::RuntimeUnavailable(
+                                        "embedding worker panicked".to_owned(),
+                                    )
+                                })??;
+                                merged.extend(part);
+                            }
+                            Ok::<_, frenchadmin_retrieval::VectorError>(merged)
+                        })
+                    })
+                    .await
+                    .map_err(|e| anyhow::anyhow!("embedding wave panicked: {e}"))?
+                    .map_err(|e| anyhow::anyhow!("embedding wave failed: {e}"))?
+                };
                 let bundle: Vec<frenchadmin_store_sqlite::extensions::EmbeddingBundleItem> =
                     outputs
                         .into_iter()
@@ -1384,7 +1427,15 @@ async fn run() -> Result<()> {
                 let batch_len = bundle.len();
                 store.put_embedding_batch(&space_id, bundle).await?;
                 embedded_total += batch_len;
-                tracing::info!(embedded_total, batch_len, "embedded chunk batch");
+                let elapsed_s = started.elapsed().as_secs_f64().max(0.001);
+                let chunks_per_sec = (embedded_total as f64 / elapsed_s * 10.0).round() / 10.0;
+                tracing::info!(
+                    embedded_total,
+                    batch_len,
+                    concurrency,
+                    chunks_per_sec,
+                    "embedded chunk wave"
+                );
             }
 
             let unembedded_left = store

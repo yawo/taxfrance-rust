@@ -186,7 +186,8 @@ spec:
                       --vertex-location "${FRENCHADMIN_VERTEX_LOCATION:-us-west1}" \
                       --vertex-model "${FRENCHADMIN_VERTEX_MODEL:-gemini-embedding-001}" \
                       --space-id "${FRENCHADMIN_SPACE_ID:-vertex-gemini-embedding-001-1024}" \
-                      --batch-size 16 \
+                      --batch-size 64 \
+                      --concurrency 4 \
                       --activate \
                       --json
                   fi
@@ -221,8 +222,6 @@ spec:
                   value: gemini-embedding-001
                 - name: FRENCHADMIN_SPACE_ID
                   value: vertex-gemini-embedding-001-1024
-                - name: FRENCHADMIN_EMBED_EXCLUDE_CORPORA
-                  value: jade
                 - name: RUST_LOG
                   value: info
               resources:

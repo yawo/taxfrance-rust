@@ -16,7 +16,7 @@ spec:
         spec:
           serviceAccountName: frenchadmin-run@crmhotep-482020.iam.gserviceaccount.com
           maxRetries: 1
-          timeoutSeconds: 1800
+          timeoutSeconds: 21600
           containers:
             - name: frenchadmin
               image: us-west1-docker.pkg.dev/crmhotep-482020/frenchadmin/frenchadmin:1a22018
@@ -33,7 +33,9 @@ spec:
                 - --space-id
                 - vertex-gemini-embedding-001-1024
                 - --batch-size
-                - "16"
+                - "64"
+                - --concurrency
+                - "6"
                 - --activate
                 - --json
               env:
@@ -46,8 +48,8 @@ spec:
                   value: info
               resources:
                 limits:
-                  cpu: "1"
-                  memory: 1Gi
+                  cpu: "2"
+                  memory: 2Gi
             - name: cloud-sql-proxy
               image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2
               args:
